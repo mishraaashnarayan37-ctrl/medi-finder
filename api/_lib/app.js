@@ -5,6 +5,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { q, tx } from './db.js';
 import { indexStock, matchStock } from './stock.js';
+import { RateLimitError, cleanupRateLimits, clientId, hit, hitRead } from './ratelimit.js';
 
 const REPLY_WINDOW_MIN = Number(process.env.REPLY_WINDOW_MIN ?? 10);
 const RETENTION_DAYS = 7;
@@ -131,6 +132,7 @@ async function sendAsks(client, req, items, { lat, lng, radiusKm, limit, exclude
 async function cleanup() {
   await q(`DELETE FROM requests WHERE created_at < now() - make_interval(days => $1)`, [RETENTION_DAYS]);
   await q(`DELETE FROM request_photos WHERE created_at < now() - make_interval(hours => $1)`, [PHOTO_RETENTION_HOURS]);
+  await cleanupRateLimits();
 }
 
 // ---------------------------------------------------------------- public
@@ -545,17 +547,25 @@ async function portalPhoto(ph, askId, kind) {
 
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 
-async function route(request, path, url) {
+async function route(request, path, url, id) {
   const m = request.method;
   let r;
 
   if (path === '/api/config' && m === 'GET') return config(request);
   if (path === '/api/pharmacies' && m === 'GET') return nearbyPharmacies(url);
-  if (path === '/api/apply' && m === 'POST') return apply(request);
-  if (path === '/api/requests' && m === 'POST') return createRequest(request);
+  if (path === '/api/apply' && m === 'POST') {
+    await hit('apply', id);
+    return apply(request);
+  }
+  if (path === '/api/requests' && m === 'POST') {
+    await hit('request', id);
+    await hit('requestDay', id);
+    return createRequest(request);
+  }
 
   if ((r = /^\/api\/requests\/([\w-]{16,64})$/.exec(path)) && m === 'GET') return getRequest(r[1]);
   if ((r = /^\/api\/requests\/([\w-]{16,64})\/(arrange|wider|outcome)$/.exec(path)) && m === 'POST') {
+    await hit('requestAct', id);
     return requestAction(r[1], r[2], request);
   }
   if ((r = /^\/api\/requests\/([\w-]{16,64})\/photos\/(strip|crop)$/.exec(path)) && m === 'GET') {
@@ -566,6 +576,7 @@ async function route(request, path, url) {
   if (path.startsWith('/api/portal/')) {
     const ph = await portalAuth(request);
     const sub = path.slice('/api/portal/'.length);
+    if (m !== 'GET') await hit(sub === 'stock' && m === 'POST' ? 'stockUpload' : 'portalWrite', ph.id);
     if (sub === 'me' && m === 'GET') {
       return {
         name: ph.name, area: ph.area_name, status: ph.status === 'paused' ? 'paused' : 'active',
@@ -604,10 +615,17 @@ export async function handle(request, pathOverride) {
     if (request.method !== 'GET' && request.headers.get('x-requested-with') !== 'medfinder') {
       throw new ApiError(403, 'forbidden');
     }
-    const out = await route(request, path, url);
+    const id = clientId(request);
+    if (request.method === 'GET') hitRead(id);
+    const out = await route(request, path, url, id);
     return out instanceof Response ? out : json(out);
   } catch (e) {
     if (e instanceof ApiError) return json({ error: e.code }, e.status);
+    if (e instanceof RateLimitError) {
+      const res = json({ error: e.code }, 429);
+      res.headers.set('retry-after', String(e.retryAfter));
+      return res;
+    }
     console.error(e);
     return json({ error: 'server_error' }, 500);
   }

@@ -53,7 +53,9 @@ Give a pharmacy its portal link (printed once; only a hash is stored):
 npm run portal-link -- "Example Pharmacy 1" https://your-site.example
 ```
 
-Not built yet: admin routes (`/api/admin/*` answer "not signed in"), WhatsApp messages, prescription photos and rate limiting.
+Rate limits (per visitor; limits are set in `api/_lib/ratelimit.js`): 6 searches per 10 minutes and 30 per day, 5 pharmacy sign-ups per hour, 240 page-data requests per minute. Visitors are identified by a hash of their IP address made with `RATE_LIMIT_SECRET`; raw IPs are never stored.
+
+Not built yet: admin routes (`/api/admin/*` answer "not signed in"), WhatsApp messages and prescription photos.
 
 ## Host on GitHub Pages (demo only)
 
