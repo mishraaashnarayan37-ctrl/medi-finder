@@ -1,4 +1,4 @@
-// MedFinder API: patient and pharmacy routes.
+// MedFinder API: patient, pharmacy and founder-dashboard routes.
 // Framework-free: takes a Web Request, returns a Web Response.
 // Used by api/router.js on Vercel and by server/dev.mjs locally.
 
@@ -6,6 +6,8 @@ import { createHash, randomBytes } from 'node:crypto';
 import { q, tx } from './db.js';
 import { indexStock, matchStock } from './stock.js';
 import { RateLimitError, cleanupRateLimits, clientId, hit, hitRead } from './ratelimit.js';
+import { ApiError, json } from './errors.js';
+import { admin } from './admin.js';
 
 const REPLY_WINDOW_MIN = Number(process.env.REPLY_WINDOW_MIN ?? 10);
 const RETENTION_DAYS = 7;
@@ -19,20 +21,6 @@ const WIDE_RADIUS_KM = 10;
 const WIDE_LIMIT = 3;
 const NEARBY_RADIUS_KM = 10;
 const FORMS = new Set(['tablet', 'syrup', 'injection', 'other']);
-
-class ApiError extends Error {
-  constructor(status, code) {
-    super(code);
-    this.status = status;
-    this.code = code;
-  }
-}
-
-const json = (data, status = 200) =>
-  new Response(JSON.stringify(data), {
-    status,
-    headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
-  });
 
 const sha256 = (s) => createHash('sha256').update(String(s)).digest();
 const newToken = () => randomBytes(18).toString('base64url');
@@ -419,6 +407,10 @@ async function portalAuth(request) {
     [sha256(key)],
   );
   if (!p) throw new ApiError(401, 'bad_link');
+  // For the founder dashboard's "last opened link" column (at most one write a minute)
+  if (!p.last_seen_at || Date.now() - new Date(p.last_seen_at).getTime() > 60_000) {
+    await q('UPDATE pharmacies SET last_seen_at = now() WHERE id = $1', [p.id]);
+  }
   return p;
 }
 
@@ -579,7 +571,7 @@ async function route(request, path, url, id) {
     if (m !== 'GET') await hit(sub === 'stock' && m === 'POST' ? 'stockUpload' : 'portalWrite', ph.id);
     if (sub === 'me' && m === 'GET') {
       return {
-        name: ph.name, area: ph.area_name, status: ph.status === 'paused' ? 'paused' : 'active',
+        name: ph.name, area: ph.area_name, status: ph.status === 'active' ? 'active' : 'paused',
         hours: ph.hours, open24: ph.open_24h, maxPerDay: ph.max_per_day, demo: false, onWhatsapp: false,
       };
     }
@@ -587,7 +579,12 @@ async function route(request, path, url, id) {
     if (sub === 'missed' && m === 'GET') return portalMissed(ph);
     if (sub === 'pause' && m === 'POST') {
       const b = await readJson(request);
-      await q(`UPDATE pharmacies SET status = $2, updated_at = now() WHERE id = $1`, [ph.id, b.paused ? 'paused' : 'active']);
+      // Only switches between active and paused: an inactive pharmacy (checks not done) can't activate itself.
+      const { rowCount } = await q(
+        `UPDATE pharmacies SET status = $2, updated_at = now() WHERE id = $1 AND status IN ('active', 'paused')`,
+        [ph.id, b.paused ? 'paused' : 'active'],
+      );
+      if (!rowCount) throw new ApiError(409, 'not_active');
       return { ok: true };
     }
     if (sub === 'stock') {
@@ -602,7 +599,7 @@ async function route(request, path, url, id) {
     if ((r = new RegExp(`^photos/(${UUID})/(strip|crop)$`).exec(sub)) && m === 'GET') return portalPhoto(ph, r[1], r[2]);
   }
 
-  if (path.startsWith('/api/admin/')) throw new ApiError(401, 'not_signed_in');
+  if (path.startsWith('/api/admin/')) return admin(request, path.slice('/api/admin/'.length), m, id);
   throw new ApiError(404, 'not_found');
 }
 

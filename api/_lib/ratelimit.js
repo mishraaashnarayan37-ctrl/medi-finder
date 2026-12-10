@@ -23,6 +23,7 @@ export const LIMITS = {
   apply:        [5, 60 * 60, 'too_many_requests'], // pharmacy sign-ups, per hour
   portalWrite:  [300, 10 * 60, 'too_many_requests'], // pharmacy replies, pause
   stockUpload:  [20, 60 * 60, 'too_many_requests'], // stock-list uploads, per hour
+  adminLogin:   [5, 15 * 60, 'too_many_requests'], // founder dashboard sign-in tries, per 15 minutes
   read:         [240, 60, 'too_many_requests'], // all GETs, per minute (in memory)
 };
 

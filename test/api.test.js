@@ -1,0 +1,227 @@
+// End-to-end API test. Needs a running server and a test database:
+//   BASE=http://localhost:3000 ADMIN_PASSWORD=... node --test test/
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+
+const BASE = process.env.BASE ?? 'http://localhost:3000';
+const PW = process.env.ADMIN_PASSWORD;
+const H = { 'x-requested-with': 'medfinder' };
+let cookie = '';
+
+async function call(path, { method = 'GET', json, body, headers = {}, ip } = {}) {
+  const res = await fetch(BASE + path, {
+    method,
+    headers: { ...H, ...(json ? { 'content-type': 'application/json' } : {}), ...(cookie ? { cookie } : {}),
+      ...(ip ? { 'x-forwarded-for': ip } : {}), ...headers },
+    body: json ? JSON.stringify(json) : body,
+  });
+  const set = res.headers.get('set-cookie');
+  if (set) cookie = set.split(';')[0];
+  const ct = res.headers.get('content-type') ?? '';
+  return { status: res.status, body: ct.includes('json') ? await res.json() : await res.arrayBuffer() };
+}
+
+function search(payload, photo, ip = '10.0.0.1') {
+  const fd = new FormData();
+  fd.append('payload', JSON.stringify({ consent: true, lang: 'en', tonight: false, ...payload }));
+  if (photo) fd.append('strip', new Blob([photo], { type: 'image/jpeg' }), 'strip.jpg');
+  return call('/api/requests', { method: 'POST', body: fd, ip });
+}
+
+const ctx = {};
+
+test('rejects changes without the app header', async () => {
+  const r = await fetch(BASE + '/api/apply', { method: 'POST', body: '{}' });
+  assert.equal(r.status, 403);
+});
+
+test('admin login: wrong then right password', async () => {
+  assert.equal((await call('/api/admin/overview')).status, 401);
+  assert.equal((await call('/api/admin/login', { method: 'POST', json: { password: 'nope' } })).status, 401);
+  const ok = await call('/api/admin/login', { method: 'POST', json: { password: PW } });
+  assert.equal(ok.status, 200);
+  assert.match(cookie, /^mf_admin=/);
+  assert.equal((await call('/api/admin/overview')).status, 200);
+});
+
+test('private link for Example Pharmacy 1', async () => {
+  const list = (await call('/api/admin/pharmacies')).body;
+  const p1 = list.find((p) => p.name === 'Example Pharmacy 1');
+  ctx.p1 = p1._id;
+  const r = await call(`/api/admin/pharmacies/${p1._id}/portal-link`, { method: 'POST', json: {} });
+  assert.equal(r.status, 200);
+  ctx.key = r.body.link.split('/#/p/')[1];
+  assert.ok(ctx.key.length > 20);
+  const me = await call('/api/portal/me', { headers: { authorization: `Bearer ${ctx.key}` } });
+  assert.equal(me.body.name, 'Example Pharmacy 1');
+  assert.equal((await call('/api/portal/me', { headers: { authorization: 'Bearer ' + 'x'.repeat(32) } })).status, 401);
+});
+
+test('search validation', async () => {
+  assert.equal((await search({ items: [], area: 'Boisar West' })).body.error, 'need_name_or_photo');
+  assert.equal((await search({ items: [{ name: 'Dolo' }], area: 'Mars' })).body.error, 'need_area_or_location');
+});
+
+test('search asks nearby pharmacies and shows waiting answers', async () => {
+  const r = await search({ items: [{ name: 'Dolo 650', strength: '', form: 'tablet', qty: '1 strip' }, { name: 'Pan 40' }], area: 'Boisar West' },
+    new Uint8Array([0xff, 0xd8, 0xff, 1, 2, 3]));
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  ctx.token = r.body.token;
+  const v = (await call(`/api/requests/${ctx.token}`)).body;
+  assert.equal(v.area, 'Boisar West');
+  assert.equal(v.items.length, 2);
+  assert.equal(v.items[0].qty, '1 strip');
+  assert.ok(v.pharmacies.length >= 2 && v.pharmacies.length <= 5);
+  assert.ok(v.pharmacies.every((p) => p.distanceKm <= 3));
+  assert.deepEqual(v.pharmacies[0].answers, [{ status: 'waiting' }, { status: 'waiting' }]);
+  assert.equal(v.photos.strip, true);
+  const ph = await call(`/api/requests/${ctx.token}/photos/strip`);
+  assert.equal(new Uint8Array(ph.body)[0], 0xff);
+  assert.equal((await call('/api/requests/' + 'a'.repeat(32))).status, 404);
+});
+
+test('pharmacy sees it in its inbox and replies', async () => {
+  const auth = { authorization: `Bearer ${ctx.key}` };
+  const inbox = (await call('/api/portal/inbox', { headers: auth })).body;
+  const ask = inbox.find((a) => a.items[0]?.name === 'Dolo 650');
+  assert.ok(ask, 'ask in inbox');
+  assert.equal(ask.photos.strip, true);
+  const photo = await call(`/api/portal/photos/${ask.askId}/strip`, { headers: auth });
+  assert.equal(photo.status, 200);
+  assert.equal((await call(`/api/portal/asks/${ask.askId}/reply`, { method: 'POST', headers: auth, json: { index: 0, status: 'available' } })).status, 200);
+  assert.equal((await call(`/api/portal/asks/${ask.askId}/reply`, { method: 'POST', headers: auth, json: { index: 0, status: 'unavailable' } })).body.error, 'already_answered');
+  assert.equal((await call(`/api/portal/asks/${ask.askId}/reply`, { method: 'POST', headers: auth, json: { index: 1, status: 'unavailable' } })).status, 200);
+  const v = (await call(`/api/requests/${ctx.token}`)).body;
+  const mine = v.pharmacies.find((p) => p.name === 'Example Pharmacy 1');
+  assert.equal(mine.answers[0].status, 'available');
+  assert.equal(mine.answers[0].late, false);
+  assert.ok(mine.answers[0].at);
+  const missed = (await call('/api/portal/missed', { headers: auth })).body;
+  assert.deepEqual(missed, [{ medicine: 'Pan 40', times: 1 }]);
+});
+
+test('"who can get it" turns not-available into asking, then pharmacy can arrange', async () => {
+  assert.equal((await call(`/api/requests/${ctx.token}/arrange`, { method: 'POST', json: {} })).status, 200);
+  assert.equal((await call(`/api/requests/${ctx.token}/arrange`, { method: 'POST', json: {} })).body.error, 'already_asked');
+  const auth = { authorization: `Bearer ${ctx.key}` };
+  const ask = (await call('/api/portal/inbox', { headers: auth })).body.find((a) => a.items[0]?.name === 'Dolo 650');
+  assert.equal(ask.answers[1].status, 'asking');
+  await call(`/api/portal/asks/${ask.askId}/reply`, { method: 'POST', headers: auth, json: { index: 1, status: 'arrange', when: 'tomorrow' } });
+  const mine = (await call(`/api/requests/${ctx.token}`)).body.pharmacies.find((p) => p.name === 'Example Pharmacy 1');
+  assert.equal(mine.answers[1].status, 'arrange');
+  assert.equal(mine.answers[1].when, 'tomorrow');
+});
+
+test('ask more pharmacies (wider), then outcome', async () => {
+  const before = (await call(`/api/requests/${ctx.token}`)).body.pharmacies.length;
+  assert.equal((await call(`/api/requests/${ctx.token}/wider`, { method: 'POST', json: {} })).status, 200);
+  assert.equal((await call(`/api/requests/${ctx.token}/wider`, { method: 'POST', json: {} })).body.error, 'already_wide');
+  const v = (await call(`/api/requests/${ctx.token}`)).body;
+  assert.ok(v.wide);
+  assert.ok(v.pharmacies.length > before && v.pharmacies.length <= before + 3);
+  assert.equal((await call(`/api/requests/${ctx.token}/outcome`, { method: 'POST', json: { outcome: 'found' } })).status, 200);
+  assert.equal((await call(`/api/requests/${ctx.token}/outcome`, { method: 'POST', json: { outcome: 'found' } })).body.error, 'already_recorded');
+});
+
+test('stock list answers automatically', async () => {
+  const auth = { authorization: `Bearer ${ctx.key}` };
+  const up = await call('/api/portal/stock', { method: 'POST', headers: auth, json: { fileName: 'stock.xlsx', rows: [['DOLO 650MG TAB', 40], ['Crocin Advance', 0], ['x', 5]] } });
+  assert.equal(up.status, 200);
+  assert.equal(up.body.count, 2);
+  assert.equal(up.body.inStock, 1);
+  assert.equal(up.body.fresh, true);
+  const r = await search({ items: [{ name: 'Dolo', strength: '650 mg' }, { name: 'Crocin Advance' }, { name: 'Azithral 500' }], area: 'Boisar West' }, null, '10.0.0.2');
+  const mine = (await call(`/api/requests/${r.body.token}`)).body.pharmacies.find((p) => p.name === 'Example Pharmacy 1');
+  assert.equal(mine.answers[0].status, 'available');
+  assert.equal(mine.answers[0].source, 'stock');
+  assert.equal(mine.answers[1].status, 'unavailable');
+  assert.deepEqual(mine.answers[2], { status: 'waiting' });
+  assert.equal((await call('/api/portal/stock', { method: 'DELETE', headers: auth })).status, 200);
+  assert.equal((await call('/api/portal/stock', { headers: auth })).body, null);
+});
+
+test('tonight only asks 24-hour pharmacies; near-me picks nearest area', async () => {
+  const r = await search({ items: [{ name: 'Insulin' }], near: { lat: 19.8031, lng: 72.7601 }, tonight: true }, null, '10.0.0.3');
+  const v = (await call(`/api/requests/${r.body.token}`)).body;
+  assert.equal(v.area, 'Boisar East');
+  assert.equal(v.nearMe, true);
+  assert.ok(v.pharmacies.length >= 1);
+  assert.ok(v.pharmacies.every((p) => p.open24));
+});
+
+test('pause from the portal stops new asks', async () => {
+  const auth = { authorization: `Bearer ${ctx.key}` };
+  await call('/api/portal/pause', { method: 'POST', headers: auth, json: { paused: true } });
+  const r = await search({ items: [{ name: 'Dolo' }], area: 'Boisar West' }, null, '10.0.0.4');
+  const v = (await call(`/api/requests/${r.body.token}`)).body;
+  assert.ok(!v.pharmacies.some((p) => p.name === 'Example Pharmacy 1'));
+  await call('/api/portal/pause', { method: 'POST', headers: auth, json: { paused: false } });
+});
+
+test('pharmacy application and adding a pharmacy', async () => {
+  assert.equal((await call('/api/apply', { method: 'POST', json: { shopName: 'Shree Medical', phone: '12' }, ip: '10.0.0.5' })).body.error, 'bad_phone');
+  assert.equal((await call('/api/apply', { method: 'POST', json: { shopName: 'Shree Medical', ownerName: 'Mr A', phone: '98765 43210', address: 'Station Rd', area: 'Tarapur' }, ip: '10.0.0.5' })).status, 200);
+  const apps = (await call('/api/admin/applications')).body;
+  const app = apps.find((a) => a.shopName === 'Shree Medical');
+  assert.equal(app.phone, '919876543210');
+  const add = await call('/api/admin/pharmacies', { method: 'POST', json: { name: 'Shree Medical', address: 'Station Rd', area: 'Tarapur', phone: '9876543210', hours: '9 am – 9 pm', lat: 19.816, lng: 72.716, open24: false, maxPerDay: 20, licenceNumber: 'MH-123', language: 'hi' } });
+  assert.equal(add.status, 200);
+  const id = add.body.id;
+  assert.equal((await call(`/api/admin/pharmacies/${id}/status`, { method: 'POST', json: { status: 'active' } })).body.error, 'checks_incomplete');
+  await call(`/api/admin/pharmacies/${id}/licence`, { method: 'POST', json: { verifiedBy: 'Aash', source: 'Saw certificate' } });
+  await call(`/api/admin/pharmacies/${id}/opt-in`, { method: 'POST', json: { evidence: 'Form #1' } });
+  assert.equal((await call(`/api/admin/pharmacies/${id}/status`, { method: 'POST', json: { status: 'active' } })).status, 200);
+  assert.equal((await call(`/api/admin/applications/${app._id}/status`, { method: 'POST', json: { status: 'converted' } })).status, 200);
+  const p = (await call('/api/admin/pharmacies')).body.find((x) => x._id === id);
+  assert.equal(p.status, 'active');
+  assert.equal(p.licenceVerified, true);
+  const near = (await call('/api/pharmacies?area=Tarapur')).body;
+  assert.ok(near.some((x) => x.name === 'Shree Medical'));
+});
+
+test('dashboard numbers', async () => {
+  const o = (await call('/api/admin/overview')).body;
+  assert.ok(o.week.searches >= 4);
+  assert.equal(o.week.outcomes.found, 1);
+  const m = (await call('/api/admin/metrics')).body;
+  assert.ok(m.searchesWithAnyReply >= 1 && m.searchesWithPositiveReply >= 1);
+  assert.equal(typeof m.medianFirstReplySeconds, 'number');
+  const s = (await call('/api/admin/pharmacy-stats')).body.find((x) => x.name === 'Example Pharmacy 1');
+  assert.ok(s.asked >= 2 && s.replied >= 1 && s.autoAnswered >= 2);
+  const reqs = (await call('/api/admin/requests')).body;
+  assert.ok(reqs.some((r) => r.items.includes('Dolo 650') && r.outcome === 'found'));
+  assert.deepEqual((await call('/api/admin/whatsapp-outbox')).body, []);
+});
+
+test('rate limit on searches', async () => {
+  let last;
+  for (let i = 0; i < 7; i++) last = await search({ items: [{ name: 'Dolo' }], area: 'Palghar' }, null, '10.9.9.9');
+  assert.equal(last.status, 429);
+  assert.equal(last.body.error, 'too_many_requests');
+});
+
+test('sign out', async () => {
+  await call('/api/admin/logout', { method: 'POST', json: {} });
+  cookie = '';
+  assert.equal((await call('/api/admin/overview')).status, 401);
+});
+
+test('an inactive pharmacy cannot switch itself on from its link', async () => {
+  await call('/api/admin/login', { method: 'POST', json: { password: PW }, ip: '10.7.7.7' });
+  const add = await call('/api/admin/pharmacies', { method: 'POST', json: { name: 'Not Checked Yet', address: 'X Rd', area: 'Palghar', phone: '9123456780', lat: 19.7, lng: 72.76, maxPerDay: 10 } });
+  const link = (await call(`/api/admin/pharmacies/${add.body.id}/portal-link`, { method: 'POST', json: {} })).body.link;
+  const auth = { authorization: `Bearer ${link.split('/#/p/')[1]}` };
+  assert.equal((await call('/api/portal/me', { headers: auth })).body.status, 'paused');
+  assert.equal((await call('/api/portal/pause', { method: 'POST', headers: auth, json: { paused: false } })).body.error, 'not_active');
+  const p = (await call('/api/admin/pharmacies')).body.find((x) => x._id === add.body.id);
+  assert.equal(p.status, 'inactive');
+  await call('/api/admin/logout', { method: 'POST', json: {} });
+  cookie = '';
+});
+
+test('dashboard sign-in locks after 5 tries in 15 minutes', async () => {
+  let last;
+  for (let i = 0; i < 6; i++) last = await call('/api/admin/login', { method: 'POST', json: { password: 'guess' + i }, ip: '10.8.8.8' });
+  assert.equal(last.status, 429);
+  cookie = '';
+});

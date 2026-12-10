@@ -26,10 +26,12 @@ This folder is the **built (production) output** of the React + Vite app, so it 
 ```
 api/router.js            Vercel function; every /api/* call is routed here (see vercel.json)
 api/_lib/app.js          all API routes (patient + pharmacy portal)
+api/_lib/admin.js        founder dashboard routes (/#/admin)
 api/_lib/stock.js        stock-list matching
 db/migrations/           database schema, applied in order by scripts/migrate.mjs
 db/seed/                 sample areas and pharmacies
 server/dev.mjs           local server: website + API together
+test/api.test.js         end-to-end test of every API flow (needs a fresh test database)
 scripts/portal-link.mjs  creates a pharmacy's private portal link
 ```
 
@@ -55,7 +57,28 @@ npm run portal-link -- "Example Pharmacy 1" https://your-site.example
 
 Rate limits (per visitor; limits are set in `api/_lib/ratelimit.js`): 6 searches per 10 minutes and 30 per day, 5 pharmacy sign-ups per hour, 240 page-data requests per minute. Visitors are identified by a hash of their IP address made with `RATE_LIMIT_SECRET`; raw IPs are never stored.
 
-Not built yet: admin routes (`/api/admin/*` answer "not signed in"), WhatsApp messages and prescription photos.
+## Founder dashboard
+
+Open `/#/admin` and sign in with the `ADMIN_PASSWORD` environment variable (set it in Vercel →
+Settings → Environment Variables, then redeploy). Sign-in lasts 12 hours; 5 wrong tries lock it for 15 minutes.
+
+Adding a pharmacy: **Add pharmacy** (starts inactive) → **Record licence check** → **Record opt-in** →
+**Activate** → **Create private link**, and send that link to the shop's phone. Only active pharmacies
+get enquiries. Pharmacies can also apply at `/#/join`; they appear under **Applications**.
+
+Optional: `SESSION_SECRET` signs the sign-in cookie (defaults to a value derived from `ADMIN_PASSWORD`,
+so changing the password signs everyone out).
+
+## Tests
+
+Point these at a throwaway database, never production:
+
+```bash
+DATABASE_URL=postgres://localhost/medfinder_test ADMIN_PASSWORD=test PORT=8000 node server/dev.mjs &
+BASE=http://localhost:8000 ADMIN_PASSWORD=test npm test
+```
+
+Not built yet: WhatsApp messages and prescription photos.
 
 ## Host on GitHub Pages (demo only)
 
