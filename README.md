@@ -8,7 +8,7 @@ A clickable mobile prototype of **MedFinder**, a medicine-availability finder fo
 - Nearby pharmacies list, search history and medicine reminders
 - English and Hindi, light and dark theme
 
-All data in this prototype is sample (mock) data. There is no backend yet.
+On GitHub Pages it runs on built-in sample (mock) data. Anywhere else it uses the real API in `api/`, backed by a Neon Postgres database (see **Backend** below).
 
 ## Folder layout
 
@@ -21,19 +21,44 @@ ocr/              Tesseract OCR worker, core and language data
 
 This folder is the **built (production) output** of the React + Vite app, so it runs as-is with no install step.
 
-## Run locally
+## Backend (Neon + Vercel)
 
-Opening `index.html` directly from disk won't work (browsers block ES modules and the OCR worker on `file://`). Serve the folder instead:
-
-```bash
-# any one of these, from inside this folder
-npx serve .
-python3 -m http.server 8000
+```
+api/router.js            Vercel function; every /api/* call is routed here (see vercel.json)
+api/_lib/app.js          all API routes (patient + pharmacy portal)
+api/_lib/stock.js        stock-list matching
+db/migrations/           database schema, applied in order by scripts/migrate.mjs
+db/seed/                 sample areas and pharmacies
+server/dev.mjs           local server: website + API together
+scripts/portal-link.mjs  creates a pharmacy's private portal link
 ```
 
-Then open http://localhost:8000 (or the port shown).
+Connection strings live in git-ignored files: `.env.local` (production) and `.env.development.local` (Neon `dev` branch).
 
-## Host on GitHub Pages
+## Run locally
+
+Opening `index.html` directly from disk won't work (browsers block ES modules and the OCR worker on `file://`). Needs Node 20+:
+
+```bash
+npm install
+npm run dev          # http://localhost:8001, uses the Neon "dev" branch
+npm run dev:prod-db  # http://localhost:8000, uses the production database
+```
+
+Database changes: add a file to `db/migrations/`, run `npm run migrate:dev`, test, then `npm run migrate`.
+
+Give a pharmacy its portal link (printed once; only a hash is stored):
+
+```bash
+npm run portal-link -- "Example Pharmacy 1" https://your-site.example
+```
+
+Not built yet: admin routes (`/api/admin/*` answer "not signed in"), WhatsApp messages, prescription photos and rate limiting.
+
+## Host on GitHub Pages (demo only)
+
+GitHub Pages can't run the API, so the site there uses the built-in sample data.
+
 
 1. Push this folder to a GitHub repository.
 2. Go to **Settings → Pages**.

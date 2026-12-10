@@ -1,0 +1,17 @@
+{
+  "name": "medfinder",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "dev": "PORT=8001 node --env-file=.env.development.local server/dev.mjs",
+    "dev:prod-db": "node --env-file=.env.local server/dev.mjs",
+    "migrate:dev": "node --env-file=.env.development.local scripts/migrate.mjs",
+    "migrate": "node --env-file=.env.local scripts/migrate.mjs",
+    "portal-link": "node --env-file=.env.local scripts/portal-link.mjs"
+  },
+  "dependencies": {
+    "@vercel/functions": "^2.0.0",
+    "pg": "^8.13.0"
+  }
+}

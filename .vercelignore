@@ -1,0 +1,8 @@
+.env
+.env.*
+.neon
+.claude
+db
+scripts
+server
+README.md
