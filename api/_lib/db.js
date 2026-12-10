@@ -6,7 +6,12 @@ export function getPool() {
   if (pool) return pool;
   const connectionString = process.env.DATABASE_URL;
   if (!connectionString) throw new Error('DATABASE_URL is not set');
-  pool = new pg.Pool({ connectionString, max: 5, idleTimeoutMillis: 10_000 });
+  pool = new pg.Pool({
+    // Same check pg already applies for sslmode=require; stated explicitly to avoid its warning.
+    connectionString: connectionString.replace(/sslmode=(require|prefer|verify-ca)\b/, 'sslmode=verify-full'),
+    max: 5,
+    idleTimeoutMillis: 10_000,
+  });
   // On Vercel Fluid compute, let idle connections close before the instance suspends.
   if (process.env.VERCEL) {
     import('@vercel/functions')
