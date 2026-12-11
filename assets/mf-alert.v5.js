@@ -1,5 +1,6 @@
 // Dawakhana extras that run next to the app:
-// 1. Customers: alert (beep, vibration, banner, title, notification) when a pharmacy says it has the medicine.
+// 1. Customers: alert (beep, vibration, banner, title, notification) when a pharmacy says it has the medicine
+//    or sends a message.
 // 2. Pharmacies: "Turn on alerts" so the phone gets new-enquiry notifications even when Dawakhana is closed.
 // 3. Installed app: opens straight to the pharmacy's page on a pharmacy phone.
 // When this file changes, give it a new name (mf-alert.vN.js) and update index.html: /assets is cached for a year.
@@ -86,6 +87,7 @@
       (ph.answers || []).forEach((a, i) => {
         if (POSITIVE[a.status]) found.push({ key: `${ph.name}|${i}|${a.status}`, ph, a, i });
       });
+      (ph.messages || []).forEach((m, n) => found.push({ key: `${ph.name}|msg|${n}`, ph, msg: m }));
     }
     const known = seen.get(token);
     if (!known) { seen.set(token, new Set(found.map((x) => x.key))); return; } // first look: no alert
@@ -95,6 +97,12 @@
   }
 
   function customerMessage(x, d, count) {
+    if (x.msg) {
+      const said = x.msg.text || (isHi() ? 'कृपया हमें कॉल करें।' : 'Please call us.');
+      return isHi()
+        ? { title: `${x.ph.name} का संदेश`, body: said }
+        : { title: `Message from ${x.ph.name}`, body: said };
+    }
     const med = (d.items && d.items[x.i] && d.items[x.i].name) || (isHi() ? 'आपकी दवा' : 'your medicine');
     const more = count > 1 ? (isHi() ? ` (+${count - 1} और)` : ` (+${count - 1} more)`) : '';
     if (isHi()) {

@@ -112,6 +112,34 @@ test('"who can get it" turns not-available into asking, then pharmacy can arrang
   assert.equal(mine.answers[1].when, 'tomorrow');
 });
 
+test('pharmacy chat: message, call-me marks waiting items, limits', async () => {
+  const r = await search({ items: [{ name: 'Chatcillin 5' }, { name: 'Pan 40' }], area: 'Boisar West' });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  const auth = { authorization: `Bearer ${ctx.key}` };
+  const ask = (await call('/api/portal/inbox', { headers: auth })).body.find((a) => a.items[0]?.name === 'Chatcillin 5');
+  assert.deepEqual(ask.messages, []);
+  const send = (json, h = auth, id = ask.askId) => call(`/api/portal/asks/${id}/message`, { method: 'POST', headers: h, json });
+  assert.equal((await send({ text: '   ' })).body.error, 'empty_message');
+  assert.equal((await send({ text: 'x' }, { authorization: 'Bearer ' + 'y'.repeat(32) })).status, 401);
+  assert.equal((await send({ text: 'Hi' }, auth, '00000000-0000-0000-0000-000000000000')).status, 404);
+  assert.equal((await send({ text: 'We have the 10-strip pack.  Call 98200 00000' })).status, 200);
+  await call(`/api/portal/asks/${ask.askId}/reply`, { method: 'POST', headers: auth, json: { index: 1, status: 'unavailable' } });
+  assert.equal((await send({ text: '', callMe: true })).status, 200);
+  const mine = (await call(`/api/requests/${r.body.token}`)).body.pharmacies.find((p) => p.name === 'Example Pharmacy 1');
+  assert.equal(mine.messages.length, 2);
+  assert.equal(mine.messages[0].text, 'We have the 10-strip pack. Call 98200 00000');
+  assert.equal(mine.messages[0].callMe, false);
+  assert.equal(mine.messages[1].callMe, true);
+  assert.ok(mine.messages[1].phone && mine.messages[1].at);
+  assert.equal(mine.answers[0].status, 'call'); // was waiting
+  assert.equal(mine.answers[1].status, 'unavailable'); // already answered: unchanged
+  const other = (await call(`/api/requests/${r.body.token}`)).body.pharmacies.find((p) => p.name !== 'Example Pharmacy 1');
+  assert.deepEqual(other.messages, []);
+  for (let i = 0; i < 8; i++) await send({ text: `m${i}` });
+  assert.equal((await send({ text: 'one too many' })).body.error, 'too_many_messages');
+  assert.equal((await call('/api/portal/inbox', { headers: auth })).body.find((a) => a.askId === ask.askId).messages.length, 10);
+});
+
 test('ask more pharmacies (wider), then outcome', async () => {
   const before = (await call(`/api/requests/${ctx.token}`)).body.pharmacies.length;
   assert.equal((await call(`/api/requests/${ctx.token}/wider`, { method: 'POST', json: {} })).status, 200);

@@ -25,6 +25,8 @@ const AUTO_WIDEN_GRACE_MIN = 30; // only auto-widen while the reply window ended
 const NEARBY_RADIUS_KM = 10;
 const NEARBY_LIMIT = 20;
 const POSITIVE = ['available', 'arrange', 'call'];
+const MAX_MESSAGES = 10; // per enquiry, from one pharmacy
+const MESSAGE_MAX = 300;
 const FORMS = new Set(['tablet', 'syrup', 'injection', 'other']);
 
 const sha256 = (s) => createHash('sha256').update(String(s)).digest();
@@ -58,6 +60,16 @@ function answerOut(a) {
     ...(a.source === 'stock_list' ? { source: 'stock', listAt: iso(a.stock_list_at) } : {}),
   };
 }
+
+// Messages a pharmacy sent for one ask, oldest first (alias of asks must be k).
+const MESSAGES_AGG = `
+  (SELECT coalesce(json_agg(json_build_object('text', m.body, 'callMe', m.call_me, 'phone', m.phone, 'at', m.created_at)
+                            ORDER BY m.created_at), '[]')
+     FROM ask_messages m WHERE m.ask_id = k.id)`;
+
+const messageOut = (m) => ({
+  text: m.text, callMe: m.callMe, ...(m.callMe && m.phone ? { phone: m.phone } : {}), at: iso(m.at),
+});
 
 const ANSWERS_AGG = `
   json_agg(json_build_object(
@@ -365,7 +377,7 @@ async function getRequest(token) {
     photoFlags(r.id),
     q(
       `SELECT p.name, p.address, a.name AS area, p.phone, p.lat, p.lng, p.hours, p.open_24h,
-              k.distance_km::float AS dist, ${ANSWERS_AGG} AS answers
+              k.distance_km::float AS dist, ${ANSWERS_AGG} AS answers, ${MESSAGES_AGG} AS messages
          FROM asks k
          JOIN pharmacies p ON p.id = k.pharmacy_id
          JOIN areas a ON a.id = p.area_id
@@ -395,6 +407,7 @@ async function getRequest(token) {
     pharmacies: phs.map((p) => ({
       name: p.name, address: p.address, area: p.area, phone: p.phone, lat: p.lat, lng: p.lng,
       hours: p.hours, open24: p.open_24h, distanceKm: p.dist, answers: p.answers.map(answerOut),
+      messages: p.messages.map(messageOut),
     })),
   };
 }
@@ -472,7 +485,7 @@ async function portalAuth(request) {
 async function portalInbox(ph) {
   const { rows } = await q(
     `SELECT k.id, k.sent_at, r.id AS request_id, r.expires_at, r.no_name, r.tonight, ar.name AS area,
-            ${ANSWERS_AGG} AS answers,
+            ${ANSWERS_AGG} AS answers, ${MESSAGES_AGG} AS messages,
             (SELECT coalesce(json_agg(json_build_object(
                       'name', i.name, 'strength', coalesce(i.strength, ''),
                       'qty', coalesce(i.quantity, ''), 'form', i.form) ORDER BY i.position), '[]')
@@ -500,6 +513,7 @@ async function portalInbox(ph) {
     tonight: r.tonight,
     photos: { strip: r.photo_kinds.includes('strip'), crop: r.photo_kinds.includes('crop') },
     answers: r.answers.map(answerOut),
+    messages: r.messages.map(messageOut),
   }));
 }
 
@@ -584,6 +598,32 @@ async function portalReply(ph, askId, request) {
   });
 }
 
+/** A pharmacy writes to the customer of one enquiry. "Call me" also marks unanswered items as "call us". */
+async function portalMessage(ph, askId, request) {
+  const b = await readJson(request);
+  const text = clip(b.text, MESSAGE_MAX).replace(/\s+/g, ' ');
+  const callMe = b.callMe === true;
+  if (!text && !callMe) throw new ApiError(400, 'empty_message');
+  const phone = callMe ? clip(ph.phone, 20) : null;
+  return tx(async (c) => {
+    const { rows: [k] } = await c.query('SELECT id FROM asks WHERE id = $1 AND pharmacy_id = $2 FOR UPDATE', [askId, ph.id]);
+    if (!k) throw new ApiError(404, 'not_found');
+    const { rows: [{ n }] } = await c.query('SELECT count(*)::int AS n FROM ask_messages WHERE ask_id = $1', [askId]);
+    if (n >= MAX_MESSAGES) throw new ApiError(429, 'too_many_messages');
+    await c.query('INSERT INTO ask_messages (ask_id, body, call_me, phone) VALUES ($1, $2, $3, $4)', [askId, text, callMe, phone]);
+    if (callMe) {
+      await c.query(
+        `UPDATE answers an
+            SET status = 'call', source = 'pharmacy', answered_at = now(), late = now() > r.expires_at
+           FROM asks k JOIN requests r ON r.id = k.request_id
+          WHERE an.ask_id = $1 AND k.id = an.ask_id AND an.status = 'waiting'`,
+        [askId],
+      );
+    }
+    return { ok: true };
+  });
+}
+
 async function portalPhoto(ph, askId, kind) {
   const { rows: [k] } = await q('SELECT request_id FROM asks WHERE id = $1 AND pharmacy_id = $2', [askId, ph.id]);
   if (!k) throw new ApiError(404, 'not_found');
@@ -628,7 +668,7 @@ async function route(request, path, url, id) {
     if (m !== 'GET') await hit(sub === 'stock' && m === 'POST' ? 'stockUpload' : 'portalWrite', ph.id);
     if (sub === 'me' && m === 'GET') {
       return {
-        name: ph.name, area: ph.area_name, status: ph.status === 'active' ? 'active' : 'paused',
+        name: ph.name, area: ph.area_name, phone: ph.phone, status: ph.status === 'active' ? 'active' : 'paused',
         hours: ph.hours, open24: ph.open_24h, maxPerDay: ph.max_per_day, demo: false, onWhatsapp: false,
       };
     }
@@ -664,6 +704,7 @@ async function route(request, path, url, id) {
       }
     }
     if ((r = new RegExp(`^asks/(${UUID})/reply$`).exec(sub)) && m === 'POST') return portalReply(ph, r[1], request);
+    if ((r = new RegExp(`^asks/(${UUID})/message$`).exec(sub)) && m === 'POST') return portalMessage(ph, r[1], request);
     if ((r = new RegExp(`^photos/(${UUID})/(strip|crop)$`).exec(sub)) && m === 'GET') return portalPhoto(ph, r[1], r[2]);
   }
 

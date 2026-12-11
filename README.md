@@ -121,3 +121,13 @@ GitHub Pages can't run the API, so the site there uses the built-in sample data.
 4. The site appears at `https://<your-username>.github.io/<repo-name>/` after a minute.
 
 All paths are relative (`./assets/...`), so it works from a repo sub-path without changes.
+
+## Photo editing and pharmacy messages
+
+- **Edit photo** (`assets/mf-edit.v1.js`): after scanning a strip or adding a prescription, the customer can rotate,
+  crop, and cover parts (names, phone numbers) before sending. Done on the phone; only the edited photo is uploaded.
+- **Messages** (`ask_messages`, migration 006): on each enquiry the pharmacy can send up to 10 short messages
+  (300 characters) and an "Ask them to call" message with the shop's number, which also marks unanswered items as
+  "call us". The customer sees them on the results page, phone numbers are tappable, and the alert script
+  (`mf-alert.v5.js`) beeps and notifies on each new message. Messages are deleted with the request after 7 days.
+  API: `POST /api/portal/asks/:askId/message` `{ text, callMe }`.
