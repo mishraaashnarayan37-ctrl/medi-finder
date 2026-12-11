@@ -20,8 +20,9 @@ const MAX_PHOTO_BYTES = 3 * 1024 * 1024;
 const FIRST_RADIUS_KM = 3;
 const FIRST_LIMIT = 5; // pharmacies asked first
 const MIN_FIRST = 3; // if fewer than this are within 3 km, top up to 5 from further out
-const WIDE_RADIUS_KM = 10;
-const WIDE_LIMIT = 5; // pharmacies added by "ask more" (by the customer, or automatically)
+const WIDE_RADIUS_KM = 25; // later rounds reach this far (nearest first), e.g. Boisar to Palghar
+const WIDE_LIMIT = 5; // pharmacies added per round (by the customer, or automatically)
+const MAX_ROUNDS = 4; // first round + 3 more: up to 20 pharmacies per search
 const AUTO_WIDEN_GRACE_MIN = 30; // only auto-widen while the reply window ended less than this long ago
 const NEARBY_RADIUS_KM = 10;
 const NEARBY_LIMIT = 20;
@@ -143,8 +144,9 @@ async function originOf(client, r) {
 }
 
 /**
- * Ask up to WIDE_LIMIT more pharmacies within WIDE_RADIUS_KM. The caller must already have
- * claimed the request (set widened = true). Restarts the reply window only if someone new was asked.
+ * Ask up to WIDE_LIMIT more pharmacies within WIDE_RADIUS_KM, nearest first. The caller must already
+ * have claimed the round (rounds + 1). Restarts the reply window only if someone new was asked;
+ * if nobody is left to ask, no further rounds are tried.
  */
 async function widenAsks(c, r) {
   const { rows: asked } = await c.query('SELECT pharmacy_id FROM asks WHERE request_id = $1', [r.id]);
@@ -159,31 +161,44 @@ async function widenAsks(c, r) {
   });
   if (picks.length) {
     await c.query('UPDATE requests SET expires_at = now() + make_interval(mins => $2) WHERE id = $1', [r.id, REPLY_WINDOW_MIN]);
+  } else {
+    await c.query('UPDATE requests SET rounds = $2 WHERE id = $1', [r.id, MAX_ROUNDS]);
   }
   return picks;
 }
 
+/** Claims the next round for a request (one caller wins), or null if no more rounds are allowed. */
+async function claimRound(c, id, extraWhere = '') {
+  const { rows: [claimed] } = await c.query(
+    `UPDATE requests SET rounds = rounds + 1, widened = true
+      WHERE id = $1 AND rounds < $2 AND outcome IS NULL ${extraWhere}
+      RETURNING id, area_id, near_lat, near_lng, tonight, no_name`,
+    [id, MAX_ROUNDS],
+  );
+  return claimed ?? null;
+}
+
 /**
- * When the reply window has just ended and nobody has said yes, ask more pharmacies further out,
- * once. Runs when the customer's open results page checks for updates, so no scheduler is needed.
+ * Nobody has it yet? Ask the next 5 nearest pharmacies, as soon as everyone asked so far has said no,
+ * or when the reply window ends (within a 30-minute grace). Up to MAX_ROUNDS rounds.
+ * Runs when the customer's results page checks for updates and after each pharmacy reply,
+ * so no scheduler is needed.
  */
 async function autoWiden(r) {
+  if (r.arrange_asked || r.outcome || r.rounds >= MAX_ROUNDS) return false;
   const ended = new Date(r.expires_at).getTime();
-  const now = Date.now();
-  if (r.widened || r.arrange_asked || r.outcome || now < ended || now - ended > AUTO_WIDEN_GRACE_MIN * 60_000) return false;
+  if (Date.now() - ended > AUTO_WIDEN_GRACE_MIN * 60_000) return false;
   return tx(async (c) => {
-    const { rows: [claimed] } = await c.query(
-      `UPDATE requests SET widened = true
-        WHERE id = $1 AND NOT widened AND NOT arrange_asked AND outcome IS NULL
+    const claimed = await claimRound(c, r.id, `AND NOT arrange_asked
           AND NOT EXISTS (SELECT 1 FROM asks k JOIN answers an ON an.ask_id = k.id
-                           WHERE k.request_id = $1 AND an.status = ANY($2::answer_status[]))
-        RETURNING id, area_id, near_lat, near_lng, tonight, no_name`,
-      [r.id, POSITIVE],
-    );
+                           WHERE k.request_id = $1 AND an.status = ANY('{available,arrange,call}'::answer_status[]))
+          AND (expires_at <= now() OR NOT EXISTS (
+                SELECT 1 FROM asks k JOIN answers an ON an.ask_id = k.id
+                 WHERE k.request_id = $1 AND an.status IN ('waiting', 'asking')))`);
     if (!claimed) return false;
     const picks = await widenAsks(c, claimed);
     later(notifyPharmacies(r.id, picks.map((p) => p.id)));
-    return true;
+    return picks.length > 0;
   });
 }
 
@@ -419,7 +434,9 @@ async function getRequest(token) {
     expiresAt: iso(r.expires_at),
     closed: Date.now() > new Date(r.expires_at).getTime(),
     arrangeAsked: r.arrange_asked,
-    wide: r.widened,
+    // true when no more pharmacies can be asked for this search
+    wide: r.rounds >= MAX_ROUNDS,
+    rounds: r.rounds,
     outcome: r.outcome,
     waLink: null,
     waLinked: false,
@@ -464,9 +481,9 @@ async function requestAction(token, action, request) {
     }
 
     // wider (the customer tapped "ask more pharmacies")
-    const { rowCount } = await c.query('UPDATE requests SET widened = true WHERE id = $1 AND NOT widened', [r.id]);
-    if (!rowCount) throw new ApiError(409, 'already_wide');
-    const picks = await widenAsks(c, r);
+    const claimed = await claimRound(c, r.id);
+    if (!claimed) throw new ApiError(409, 'already_wide');
+    const picks = await widenAsks(c, claimed);
     later(notifyPharmacies(r.id, picks.map((p) => p.id)));
     return { ok: true };
   });
@@ -635,6 +652,13 @@ async function portalReply(ph, askId, request) {
         WHERE an.ask_id = $1 AND an.item_position = $2 AND k.id = an.ask_id`,
       [askId, index, b.status, when],
     );
+    const { rows: [r] } = await c.query(
+      'SELECT r.* FROM requests r JOIN asks k ON k.request_id = r.id WHERE k.id = $1', [askId],
+    );
+    return { ok: true, r };
+  }).then(async ({ r }) => {
+    // Everyone asked so far said no? Ask the next nearest pharmacies straight away.
+    if (r && !POSITIVE.includes(b.status)) await autoWiden(r).catch(() => {});
     return { ok: true };
   });
 }

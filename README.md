@@ -156,3 +156,12 @@ All paths are relative (`./assets/...`), so it works from a repo sub-path withou
 - Simple PINs (111111, 123456, 654321…) are refused. 5 wrong PINs lock the shop for 15 minutes; 20 need a reset.
 - Founder: "Reset access (new invite)" clears the PIN, signs out every phone and gives a new one-time invite.
 - Code: `api/_lib/pin.js`, migration 008. PINs are stored with scrypt; tokens only as sha256 hashes.
+
+## Asking in rounds (migration 009)
+
+A search asks the **5 nearest** pharmacies (within 3 km, topped up from further out if fewer than 3 are close).
+If nobody has it, the next 5 nearest are asked **as soon as everyone asked so far has said no**, or when the
+10-minute reply window ends, and so on: up to **4 rounds (20 pharmacies), within 25 km**, nearest first.
+It stops as soon as someone says yes, if the customer asked pharmacies to order it, or when nobody is left.
+The customer can also tap "Ask 5 more pharmacies". Rounds run when the results page checks for updates and
+after each pharmacy reply, so no scheduler is needed.

@@ -212,12 +212,43 @@ test('config publishes contact details only when set', async () => {
 test('ask more pharmacies (wider), then outcome', async () => {
   const before = (await call(`/api/requests/${ctx.token}`)).body.pharmacies.length;
   assert.equal((await call(`/api/requests/${ctx.token}/wider`, { method: 'POST', json: {} })).status, 200);
-  assert.equal((await call(`/api/requests/${ctx.token}/wider`, { method: 'POST', json: {} })).body.error, 'already_wide');
+  const once = (await call(`/api/requests/${ctx.token}`)).body;
+  assert.ok(once.pharmacies.length > before && once.pharmacies.length <= before + 5);
+  // Keep asking more until nobody is left or 4 rounds are used, then the button goes away
+  let r;
+  for (let i = 0; i < 5 && (r = await call(`/api/requests/${ctx.token}/wider`, { method: 'POST', json: {} })).status === 200;);
+  assert.equal(r.body.error, 'already_wide');
   const v = (await call(`/api/requests/${ctx.token}`)).body;
   assert.ok(v.wide);
-  assert.ok(v.pharmacies.length > before && v.pharmacies.length <= before + 5);
+  assert.ok(v.pharmacies.length <= 20);
+  const d = v.pharmacies.map((p) => p.distanceKm);
+  assert.ok(d.every((x) => x <= 25));
   assert.equal((await call(`/api/requests/${ctx.token}/outcome`, { method: 'POST', json: { outcome: 'found' } })).status, 200);
   assert.equal((await call(`/api/requests/${ctx.token}/outcome`, { method: 'POST', json: { outcome: 'found' } })).body.error, 'already_recorded');
+});
+
+test('when everyone asked says no, the next nearest are asked straight away', async () => {
+  await call('/api/admin/login', { method: 'POST', json: { password: PW }, ip: '10.5.5.1' });
+  const r = await search({ items: [{ name: 'Rarezol 10' }], area: 'Tarapur' }, null, '10.5.5.2');
+  const first = (await call(`/api/requests/${r.body.token}`)).body.pharmacies;
+  assert.ok(first.length >= 1 && first.length <= 5);
+  const list = (await call('/api/admin/pharmacies')).body;
+  for (const p of first) {
+    const ph = list.find((x) => x.name === p.name);
+    const link = (await call(`/api/admin/pharmacies/${ph._id}/portal-link`, { method: 'POST', json: {} })).body.link;
+    const auth = { authorization: `Bearer ${await claim(link)}` };
+    const ask = (await call('/api/portal/inbox', { headers: auth })).body.find((a) => a.askId === p.id);
+    assert.equal((await call(`/api/portal/asks/${ask.askId}/reply`, { method: 'POST', headers: auth, json: { index: 0, status: 'unavailable' } })).status, 200);
+  }
+  const after = (await call(`/api/requests/${r.body.token}`)).body;
+  assert.ok(after.pharmacies.length > first.length, `${first.length} -> ${after.pharmacies.length}`);
+  assert.equal(after.rounds, 2);
+  assert.equal(after.closed, false); // a new reply window started
+  // ctx.key belonged to Example Pharmacy 1; refresh it in case its access was reset above
+  const p1 = list.find((x) => x.name === 'Example Pharmacy 1');
+  if (first.some((p) => p.name === 'Example Pharmacy 1')) {
+    ctx.key = await claim((await call(`/api/admin/pharmacies/${p1._id}/portal-link`, { method: 'POST', json: {} })).body.link);
+  }
 });
 
 test('stock list answers automatically', async () => {
