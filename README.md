@@ -74,6 +74,29 @@ and **Record opt-in** are optional notes. Only active pharmacies get enquiries. 
 Optional: `SESSION_SECRET` signs the sign-in cookie (defaults to a value derived from `ADMIN_PASSWORD`,
 so changing the password signs everyone out).
 
+## Pharmacy alerts (web push)
+
+Pharmacies tap **Turn on alerts** on their private page. Their phone then gets a notification for every
+new enquiry, even when MedFinder is closed. It's free: no phone number or messaging service.
+Set these in Vercel (Settings, then Environment Variables) and redeploy:
+
+- `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY`: make a pair once with `npx web-push generate-vapid-keys`.
+  Changing them later means every phone has to turn alerts on again.
+- `VAPID_SUBJECT` (optional): a `mailto:` address or your site's URL.
+
+Alerts stop for a pharmacy's phones when it gets a new private link or is removed. On iPhone, alerts
+work only when MedFinder is added to the home screen and opened from there.
+
+## Files and caching
+
+- `/assets` and `/fonts` are cached by browsers for a year. **When you change a file there, give it a new
+  name** (for example `mf-alert.v4.js`) and update `index.html`, or phones keep the old one.
+- `assets/mf-alert.vN.js`: customer reply alerts, the pharmacy "Turn on alerts" card, and opening the
+  installed app on the pharmacy page.
+- `mf-sw.js`: service worker that only shows alerts; it caches nothing.
+- `fonts/`: Hind, served from this site (SIL Open Font Licence, `fonts/OFL-LICENSE.txt`).
+- `manifest.webmanifest` and `icons/`: lets people add MedFinder to their home screen as an app.
+
 ## Tests
 
 Point these at a throwaway database, never production:

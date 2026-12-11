@@ -247,3 +247,19 @@ test('nearby list is capped at 20 and sorted by distance', async () => {
   assert.ok(list.length <= 20);
   for (let i = 1; i < list.length; i++) assert.ok(list[i].distanceKm >= list[i - 1].distanceKm);
 });
+
+test('pharmacy alert subscriptions: save, reject bad ones, remove', async () => {
+  const { body: { key } } = await call('/api/push/key');
+  if (!key) return; // alerts not configured on this server (no VAPID keys)
+  await call('/api/admin/login', { method: 'POST', json: { password: PW }, ip: '10.4.4.4' });
+  const p = (await call('/api/admin/pharmacies')).body.find((x) => x.name === 'Example Pharmacy 2');
+  const link = (await call(`/api/admin/pharmacies/${p._id}/portal-link`, { method: 'POST', json: {} })).body.link;
+  const auth = { authorization: `Bearer ${link.split('/#/p/')[1]}` };
+  const sub = { endpoint: 'https://push.example.com/abc123def456', keys: { p256dh: 'BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U', auth: 'tBHItJI5svbpez7KI4CCXg' } };
+  assert.equal((await call('/api/portal/push', { method: 'POST', headers: auth, json: { subscription: { endpoint: 'http://not-https' } } })).status, 400);
+  assert.equal((await call('/api/portal/push', { method: 'POST', headers: auth, json: { subscription: sub } })).status, 200);
+  assert.equal((await call('/api/portal/push-off', { method: 'POST', headers: auth, json: { endpoint: sub.endpoint } })).status, 200);
+  assert.equal((await call('/api/portal/push', { method: 'POST', json: { subscription: sub } })).status, 401);
+  await call('/api/admin/logout', { method: 'POST', json: {} });
+  cookie = '';
+});

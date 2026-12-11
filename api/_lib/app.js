@@ -8,6 +8,7 @@ import { indexStock, matchStock } from './stock.js';
 import { RateLimitError, cleanupRateLimits, clientId, hit, hitRead } from './ratelimit.js';
 import { ApiError, json } from './errors.js';
 import { admin } from './admin.js';
+import { later, notifyPharmacies, publicKey, removeSubscription, saveSubscription } from './push.js';
 
 const REPLY_WINDOW_MIN = Number(process.env.REPLY_WINDOW_MIN ?? 10);
 const RETENTION_DAYS = 7;
@@ -145,7 +146,7 @@ async function widenAsks(c, r) {
   if (picks.length) {
     await c.query('UPDATE requests SET expires_at = now() + make_interval(mins => $2) WHERE id = $1', [r.id, REPLY_WINDOW_MIN]);
   }
-  return picks.length;
+  return picks;
 }
 
 /**
@@ -166,7 +167,8 @@ async function autoWiden(r) {
       [r.id, POSITIVE],
     );
     if (!claimed) return false;
-    await widenAsks(c, claimed);
+    const picks = await widenAsks(c, claimed);
+    later(notifyPharmacies(r.id, picks.map((p) => p.id)));
     return true;
   });
 }
@@ -288,7 +290,7 @@ async function createRequest(request) {
   await cleanup().catch(() => {});
 
   const token = newToken();
-  await tx(async (c) => {
+  const { requestId, asked } = await tx(async (c) => {
     const { rows: [req] } = await c.query(
       `INSERT INTO requests (token_hash, area_id, near_lat, near_lng, tonight, no_name, expires_at)
        VALUES ($1, $2, $3, $4, $5, $6, now() + make_interval(mins => $7))
@@ -311,13 +313,17 @@ async function createRequest(request) {
     const origin = near ?? area;
     const first = await sendAsks(c, req, items, { lat: origin.lat, lng: origin.lng, radiusKm: FIRST_RADIUS_KM, limit: FIRST_LIMIT });
     // Few pharmacies close by: top up to FIRST_LIMIT from further out straight away
+    let more = [];
     if (first.length < MIN_FIRST) {
-      await sendAsks(c, req, items, {
+      more = await sendAsks(c, req, items, {
         lat: origin.lat, lng: origin.lng, radiusKm: WIDE_RADIUS_KM, limit: FIRST_LIMIT - first.length,
         exclude: first.map((p) => p.id),
       });
     }
+    return { requestId: req.id, asked: [...first, ...more].map((p) => p.id) };
   });
+  // Alert the asked pharmacies' phones after the customer has their answer
+  later(notifyPharmacies(requestId, asked));
   return { token };
 }
 
@@ -427,7 +433,8 @@ async function requestAction(token, action, request) {
     // wider (the customer tapped "ask more pharmacies")
     const { rowCount } = await c.query('UPDATE requests SET widened = true WHERE id = $1 AND NOT widened', [r.id]);
     if (!rowCount) throw new ApiError(409, 'already_wide');
-    await widenAsks(c, r);
+    const picks = await widenAsks(c, r);
+    later(notifyPharmacies(r.id, picks.map((p) => p.id)));
     return { ok: true };
   });
 }
@@ -613,6 +620,8 @@ async function route(request, path, url, id) {
     return photoResponse(req.id, r[2]);
   }
 
+  if (path === '/api/push/key' && m === 'GET') return { key: publicKey() };
+
   if (path.startsWith('/api/portal/')) {
     const ph = await portalAuth(request);
     const sub = path.slice('/api/portal/'.length);
@@ -622,6 +631,17 @@ async function route(request, path, url, id) {
         name: ph.name, area: ph.area_name, status: ph.status === 'active' ? 'active' : 'paused',
         hours: ph.hours, open24: ph.open_24h, maxPerDay: ph.max_per_day, demo: false, onWhatsapp: false,
       };
+    }
+    if (sub === 'push' && m === 'POST') {
+      const b = await readJson(request);
+      if (!publicKey()) throw new ApiError(503, 'alerts_not_configured');
+      if (!(await saveSubscription(ph.id, b.subscription))) throw new ApiError(400, 'bad_request');
+      return { ok: true };
+    }
+    if (sub === 'push-off' && m === 'POST') {
+      const b = await readJson(request);
+      await removeSubscription(ph.id, b.endpoint);
+      return { ok: true };
     }
     if (sub === 'inbox' && m === 'GET') return portalInbox(ph);
     if (sub === 'missed' && m === 'GET') return portalMissed(ph);

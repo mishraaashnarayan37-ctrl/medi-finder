@@ -6,6 +6,7 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypt
 import { q } from './db.js';
 import { ApiError, json } from './errors.js';
 import { hit } from './ratelimit.js';
+import { removeAllFor } from './push.js';
 
 const SESSION_HOURS = 12;
 const STOCK_FRESH_HOURS = 24;
@@ -294,12 +295,14 @@ async function pharmacyAction(request, id, action) {
         b.status === 'removed' ? 'status = $2::pharmacy_status, portal_token_hash = NULL' : 'status = $2::pharmacy_status',
         [b.status],
       );
+      if (b.status === 'removed') await removeAllFor(id); // its phones stop getting alerts
       return { ok: true };
     }
     case 'portal-link': {
       if (p.status === 'removed') throw new ApiError(409, 'removed');
       const key = randomBytes(18).toString('base64url');
       await set('portal_token_hash = $2', [sha256(key)]);
+      await removeAllFor(id); // phones that had the old link stop getting alerts
       return { ok: true, link: portalLink(request, key) };
     }
     default:
