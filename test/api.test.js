@@ -333,6 +333,7 @@ test('pharmacy sign-in: Shop ID + PIN, simple PINs refused, lock, change, sign o
   for (const bad of ['12345', '111111', '123456', '987654', 'abcdef']) {
     assert.equal((await call('/api/portal/pin/setup', { method: 'POST', headers: invite, json: { pin: bad } })).status, 400, bad);
   }
+  assert.equal((await call('/api/pharmacy/login', { method: 'POST', json: { shopCode: code, pin: '305918' }, ip: '10.9.0.1' })).body.error, 'pin_not_set');
   const t1 = await claim(add.body.link, '305918');
   const login = (shopCode, pin, ip = '10.9.2.2') => call('/api/pharmacy/login', { method: 'POST', json: { shopCode, pin }, ip });
   // Shop ID is forgiving about case and the dash
@@ -360,7 +361,7 @@ test('pharmacy sign-in: Shop ID + PIN, simple PINs refused, lock, change, sign o
   // Reset access: every phone signed out, PIN cleared, new invite works once
   const reset = await call(`/api/admin/pharmacies/${add.body.id}/portal-link`, { method: 'POST', json: {} });
   assert.equal((await call('/api/portal/me', { headers: { authorization: `Bearer ${t2}` } })).status, 401);
-  assert.equal((await login(code, '640271', '10.9.7.7')).body.error, 'wrong_login');
+  assert.equal((await login(code, '640271', '10.9.7.7')).body.error, 'pin_not_set');
   assert.ok(await claim(reset.body.link, '258036'));
   await call('/api/admin/logout', { method: 'POST', json: {} });
   cookie = '';

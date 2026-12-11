@@ -109,10 +109,12 @@ export async function login(b) {
     `SELECT id, pin_hash, pin_failures, pin_locked_until FROM pharmacies WHERE shop_code = $1 AND status <> 'removed'`,
     [code],
   );
-  if (!p || !p.pin_hash) {
+  if (!p) {
     await pinMatches(pin, 's1$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'); // same timing either way
     throw new ApiError(401, 'wrong_login');
   }
+  // Shop exists but never opened its invite: say so, so the owner knows what to do next.
+  if (!p.pin_hash) throw new ApiError(409, 'pin_not_set');
   if (p.pin_failures >= HARD_LOCK) throw new ApiError(423, 'locked_reset');
   if (p.pin_locked_until && new Date(p.pin_locked_until) > new Date()) throw new ApiError(423, 'locked');
   if (!(await pinMatches(pin, p.pin_hash))) {
