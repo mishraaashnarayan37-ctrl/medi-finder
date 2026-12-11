@@ -34,6 +34,11 @@
   let audio = null;
 
   if (canNotify && Notification.permission === 'granted') registerSw();
+  if (hasSw) {
+    navigator.serviceWorker.addEventListener('message', (e) => {
+      if (e.data && e.data.type === 'mf-push') window.dispatchEvent(new Event('mf-refresh'));
+    });
+  }
 
   document.addEventListener('pointerdown', () => {
     try {
@@ -65,7 +70,7 @@
   };
 
   // The results page only checks while on screen; keep checking in the background so alerts can fire.
-  // Every 10 s while the search is open, every 30 s after it closes (late replies), for up to 30 minutes.
+  // Every 20 s while the search is open, every 60 s after it closes (late replies), for up to 30 minutes.
   const started = new Map();
   let tick = 0;
   setInterval(() => {
@@ -75,7 +80,8 @@
     if (!started.has(t)) started.set(t, Date.now());
     if (document.visibilityState === 'visible' || Date.now() - started.get(t) > 30 * 60_000) return;
     const d = last.get(t);
-    if (d && (d.closed || d.outcome) && tick % 3 !== 0) return;
+    if (tick % 2 !== 0) return;
+    if (d && (d.closed || d.outcome) && tick % 6 !== 0) return;
     realFetch(`/api/requests/${t}`, { credentials: 'same-origin' })
       .then((res) => (res.ok ? res.json().then((x) => check(t, x)) : null)).catch(() => {});
   }, 10_000);
@@ -295,6 +301,7 @@
 
   function showPill(key) {
     clearUi();
+    window.mfPushOn = true; // the pharmacy page can check less often: new enquiries arrive as alerts
     const el = document.createElement('div');
     el.className = 'mfx mfx-pill';
     const s = document.createElement('span'); s.textContent = t('pill');
@@ -331,6 +338,7 @@
       await sub.unsubscribe().catch(() => {});
     }
     store.del('mf-push-key');
+    window.mfPushOn = false;
     uiFor = null;
     clearUi();
     store.set('mf-push-later', String(Date.now()));

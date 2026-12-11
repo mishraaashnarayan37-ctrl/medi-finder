@@ -16,7 +16,8 @@ self.addEventListener('push', (e) => {
     badge: '/icons/icon-192.png',
     vibrate: [300, 150, 300, 150, 500],
     data: { kind: 'enquiry' },
-  }));
+  }).then(() => self.clients.matchAll({ type: 'window', includeUncontrolled: true }))
+    .then((wins) => wins.forEach((w) => w.postMessage({ type: 'mf-push' }))));
 });
 
 async function portalUrl() {
