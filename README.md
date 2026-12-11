@@ -146,3 +146,13 @@ All paths are relative (`./assets/...`), so it works from a repo sub-path withou
   and `OPERATOR_NAME`. Not legal advice: have a lawyer review before a wide launch.
 - `guide.html`: printable one-page guide for pharmacies (English and Hindi), linked from each pharmacy's page.
 - Admin overview: chat messages this week and the most asked medicines with how often a pharmacy had them.
+
+## Pharmacy sign-in (Shop ID + PIN)
+
+- Every pharmacy has a **Shop ID** (`DK-1001`, `DK-1002`, …). The link from "Add pharmacy" is a **one-time invite**:
+  opening it asks the owner to set a 6-digit PIN, then the link stops working.
+- After that they sign in on any phone at `/#/pharmacy` with Shop ID + PIN. Each phone gets its own session
+  (up to 5 per shop, kept while used at least every 180 days). Sign out ends one phone; Change PIN needs the old PIN.
+- Simple PINs (111111, 123456, 654321…) are refused. 5 wrong PINs lock the shop for 15 minutes; 20 need a reset.
+- Founder: "Reset access (new invite)" clears the PIN, signs out every phone and gives a new one-time invite.
+- Code: `api/_lib/pin.js`, migration 008. PINs are stored with scrypt; tokens only as sha256 hashes.

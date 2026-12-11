@@ -8,6 +8,7 @@ import { indexStock, matchStock } from './stock.js';
 import { RateLimitError, cleanupRateLimits, clientId, hit, hitRead } from './ratelimit.js';
 import { ApiError, json } from './errors.js';
 import { admin } from './admin.js';
+import { changePin, login, portalIdentity, setupPin, signOut } from './pin.js';
 import { later, notifyPharmacies, notifyReply, publicKey, removeSubscription, saveSubscription } from './push.js';
 
 const REPLY_WINDOW_MIN = Number(process.env.REPLY_WINDOW_MIN ?? 10);
@@ -521,21 +522,6 @@ async function photoResponse(requestId, kind) {
 
 // ---------------------------------------------------------------- pharmacy portal
 
-async function portalAuth(request) {
-  const key = (request.headers.get('authorization') ?? '').replace(/^Bearer\s+/i, '').trim();
-  if (!key) throw new ApiError(401, 'bad_link');
-  const { rows: [p] } = await q(
-    `SELECT p.*, a.name AS area_name FROM pharmacies p JOIN areas a ON a.id = p.area_id
-      WHERE p.portal_token_hash = $1 AND p.status <> 'removed'`,
-    [sha256(key)],
-  );
-  if (!p) throw new ApiError(401, 'bad_link');
-  // For the founder dashboard's "last opened link" column (at most one write a minute)
-  if (!p.last_seen_at || Date.now() - new Date(p.last_seen_at).getTime() > 60_000) {
-    await q('UPDATE pharmacies SET last_seen_at = now() WHERE id = $1', [p.id]);
-  }
-  return p;
-}
 
 async function portalInbox(ph) {
   const { rows } = await q(
@@ -725,16 +711,32 @@ async function route(request, path, url, id) {
 
   if (path === '/api/push/key' && m === 'GET') return { key: publicKey() };
 
+  if (path === '/api/pharmacy/login' && m === 'POST') {
+    await hit('pinLogin', id);
+    return login(await readJson(request));
+  }
+
   if (path.startsWith('/api/portal/')) {
-    const ph = await portalAuth(request);
+    const ident = await portalIdentity(request);
+    const ph = ident.ph;
     const sub = path.slice('/api/portal/'.length);
     if (m !== 'GET') await hit(sub === 'stock' && m === 'POST' ? 'stockUpload' : 'portalWrite', ph.id);
+    // For the founder dashboard's "last opened" column (at most one write a minute)
+    if (!ph.last_seen_at || Date.now() - new Date(ph.last_seen_at).getTime() > 60_000) {
+      await q('UPDATE pharmacies SET last_seen_at = now() WHERE id = $1', [ph.id]);
+    }
     if (sub === 'me' && m === 'GET') {
       return {
         name: ph.name, area: ph.area_name, phone: ph.phone, status: ph.status === 'active' ? 'active' : 'paused',
         hours: ph.hours, open24: ph.open_24h, maxPerDay: ph.max_per_day, demo: false, onWhatsapp: false,
+        shopCode: ph.shop_code, needsPin: ident.kind === 'invite',
       };
     }
+    if (sub === 'pin/setup' && m === 'POST') return setupPin(ident, await readJson(request));
+    // The invite link only sets the PIN; everything else needs a signed-in phone.
+    if (ident.kind === 'invite') throw new ApiError(403, 'pin_needed');
+    if (sub === 'pin/change' && m === 'POST') return changePin(ident, await readJson(request));
+    if (sub === 'signout' && m === 'POST') return signOut(ident);
     if (sub === 'push' && m === 'POST') {
       const b = await readJson(request);
       if (!publicKey()) throw new ApiError(503, 'alerts_not_configured');

@@ -249,6 +249,10 @@
     if (!key) { uiFor = null; clearUi(); return; }
     if (uiFor === key) return;
     uiFor = key;
+    // A one-time invite only sets the PIN: no alerts or saved page until the phone is signed in.
+    const me = await realFetch('/api/portal/me', { headers: { authorization: `Bearer ${key}` } })
+      .then((r) => (r.ok ? r.json() : null)).catch(() => null);
+    if (!me || me.needsPin) { uiFor = null; clearUi(); return; }
     store.set('mf-portal', location.origin + '/#/p/' + key); // the installed app opens here
     if (hasSw && 'caches' in window) {
       caches.open('mf').then((c) => c.put('/__mf/portal-url', new Response(location.origin + '/#/p/' + key))).catch(() => {});

@@ -3,7 +3,8 @@
 // HttpOnly cookie valid for 12 hours. Nothing about the session is stored in the database.
 
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
-import { q } from './db.js';
+import { q, tx } from './db.js';
+import { resetAccess } from './pin.js';
 import { ApiError, json } from './errors.js';
 import { hit } from './ratelimit.js';
 import { removeAllFor } from './push.js';
@@ -187,7 +188,9 @@ async function pharmacyStats() {
 
 async function pharmacies() {
   const { rows } = await q(
-    `SELECT p.*, a.name AS area FROM pharmacies p JOIN areas a ON a.id = p.area_id
+    `SELECT p.*, a.name AS area,
+            (SELECT count(*)::int FROM pharmacy_sessions s WHERE s.pharmacy_id = p.id) AS phones
+       FROM pharmacies p JOIN areas a ON a.id = p.area_id
       ORDER BY (p.status = 'removed'), a.id, p.name`,
   );
   return rows.map((p) => ({
@@ -198,6 +201,7 @@ async function pharmacies() {
     optInAt: iso(p.opt_in_at), optInEvidence: p.opt_in_evidence,
     whatsapp: p.whatsapp, whatsappOptInAt: iso(p.whatsapp_opt_in_at),
     hasPortalLink: p.portal_token_hash != null, language: p.language,
+    shopCode: p.shop_code, pinSet: !!p.pin_hash, phones: p.phones,
   }));
 }
 
@@ -260,11 +264,11 @@ async function addPharmacy(request) {
   const { rows: [p] } = await q(
     `INSERT INTO pharmacies (name, address, area_id, phone, hours, lat, lng, open_24h, max_per_day,
                              licence_number, language, status, portal_token_hash)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'active', $12) RETURNING id`,
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'active', $12) RETURNING id, shop_code`,
     [name, address, area.id, `+${phone}`, clip(b.hours, 60) || (open24 ? '24 hours' : ''), lat, lng, open24,
       maxPerDay, clip(b.licenceNumber, 100), b.language === 'hi' ? 'hi' : 'en', sha256(key)],
   );
-  return { ok: true, id: p.id, link: portalLink(request, key) };
+  return { ok: true, id: p.id, shopCode: p.shop_code, link: portalLink(request, key) };
 }
 
 const portalLink = (request, key) => `${process.env.PUBLIC_URL ?? new URL(request.url).origin}/#/p/${key}`;
@@ -313,15 +317,18 @@ async function pharmacyAction(request, id, action) {
         b.status === 'removed' ? 'status = $2::pharmacy_status, portal_token_hash = NULL' : 'status = $2::pharmacy_status',
         [b.status],
       );
-      if (b.status === 'removed') await removeAllFor(id); // its phones stop getting alerts
+      if (b.status === 'removed') {
+        await removeAllFor(id); // its phones stop getting alerts
+        await q('DELETE FROM pharmacy_sessions WHERE pharmacy_id = $1', [id]); // and are signed out
+      }
       return { ok: true };
     }
     case 'portal-link': {
       if (p.status === 'removed') throw new ApiError(409, 'removed');
-      const key = randomBytes(18).toString('base64url');
-      await set('portal_token_hash = $2', [sha256(key)]);
-      await removeAllFor(id); // phones that had the old link stop getting alerts
-      return { ok: true, link: portalLink(request, key) };
+      // Reset access: new one-time invite; the PIN and every signed-in phone are cleared.
+      const key = await tx((c) => resetAccess(c, id));
+      await removeAllFor(id); // phones that were signed in stop getting alerts
+      return { ok: true, shopCode: p.shop_code, link: portalLink(request, key) };
     }
     default:
       throw new ApiError(404, 'not_found');

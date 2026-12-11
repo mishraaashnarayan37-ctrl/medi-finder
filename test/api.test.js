@@ -44,16 +44,36 @@ test('admin login: wrong then right password', async () => {
   assert.equal((await call('/api/admin/overview')).status, 200);
 });
 
+// Opens a one-time invite link and sets the PIN; returns the signed-in session token.
+async function claim(link, pin = '482915') {
+  const invite = link.split('/#/p/')[1];
+  const r = await call('/api/portal/pin/setup', { method: 'POST', headers: { authorization: `Bearer ${invite}` }, json: { pin } });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  return r.body.token;
+}
+
 test('private link for Example Pharmacy 1', async () => {
   const list = (await call('/api/admin/pharmacies')).body;
   const p1 = list.find((p) => p.name === 'Example Pharmacy 1');
   ctx.p1 = p1._id;
   const r = await call(`/api/admin/pharmacies/${p1._id}/portal-link`, { method: 'POST', json: {} });
   assert.equal(r.status, 200);
-  ctx.key = r.body.link.split('/#/p/')[1];
-  assert.ok(ctx.key.length > 20);
+  const invite = r.body.link.split('/#/p/')[1];
+  assert.ok(invite.length > 20);
+  assert.match(r.body.shopCode, /^DK-\d{4}$/);
+  ctx.shopCode = r.body.shopCode;
+  const first = await call('/api/portal/me', { headers: { authorization: `Bearer ${invite}` } });
+  assert.equal(first.body.name, 'Example Pharmacy 1');
+  assert.equal(first.body.needsPin, true);
+  assert.equal(first.body.shopCode, ctx.shopCode);
+  // The invite alone can't read enquiries
+  assert.equal((await call('/api/portal/inbox', { headers: { authorization: `Bearer ${invite}` } })).body.error, 'pin_needed');
+  ctx.key = await claim(r.body.link);
   const me = await call('/api/portal/me', { headers: { authorization: `Bearer ${ctx.key}` } });
   assert.equal(me.body.name, 'Example Pharmacy 1');
+  assert.equal(me.body.needsPin, false);
+  // The invite was used up
+  assert.equal((await call('/api/portal/me', { headers: { authorization: `Bearer ${invite}` } })).status, 401);
   assert.equal((await call('/api/portal/me', { headers: { authorization: 'Bearer ' + 'x'.repeat(32) } })).status, 401);
 });
 
@@ -296,12 +316,52 @@ test('a pharmacy you set inactive cannot switch itself on from its link', async 
   await call('/api/admin/login', { method: 'POST', json: { password: PW }, ip: '10.7.7.7' });
   const add = await call('/api/admin/pharmacies', { method: 'POST', json: { name: 'Not Checked Yet', address: 'X Rd', area: 'Palghar', phone: '9123456780', lat: 19.7, lng: 72.76, maxPerDay: 10 } });
   await call(`/api/admin/pharmacies/${add.body.id}/status`, { method: 'POST', json: { status: 'inactive' } });
-  const link = add.body.link;
-  const auth = { authorization: `Bearer ${link.split('/#/p/')[1]}` };
+  const auth = { authorization: `Bearer ${await claim(add.body.link)}` };
   assert.equal((await call('/api/portal/me', { headers: auth })).body.status, 'paused');
   assert.equal((await call('/api/portal/pause', { method: 'POST', headers: auth, json: { paused: false } })).body.error, 'not_active');
   const p = (await call('/api/admin/pharmacies')).body.find((x) => x._id === add.body.id);
   assert.equal(p.status, 'inactive');
+  await call('/api/admin/logout', { method: 'POST', json: {} });
+  cookie = '';
+});
+
+test('pharmacy sign-in: Shop ID + PIN, simple PINs refused, lock, change, sign out, reset', async () => {
+  await call('/api/admin/login', { method: 'POST', json: { password: PW }, ip: '10.9.1.1' });
+  const add = await call('/api/admin/pharmacies', { method: 'POST', json: { name: 'Pin Test Pharmacy', address: 'P Rd', area: 'Boisar East', phone: '9000000001', lat: 19.802, lng: 72.762, maxPerDay: 10 } });
+  const code = add.body.shopCode;
+  const invite = { authorization: `Bearer ${add.body.link.split('/#/p/')[1]}` };
+  for (const bad of ['12345', '111111', '123456', '987654', 'abcdef']) {
+    assert.equal((await call('/api/portal/pin/setup', { method: 'POST', headers: invite, json: { pin: bad } })).status, 400, bad);
+  }
+  const t1 = await claim(add.body.link, '305918');
+  const login = (shopCode, pin, ip = '10.9.2.2') => call('/api/pharmacy/login', { method: 'POST', json: { shopCode, pin }, ip });
+  // Shop ID is forgiving about case and the dash
+  const ok = await login(code.toLowerCase().replace('-', ''), '305918');
+  assert.equal(ok.status, 200, JSON.stringify(ok.body));
+  const t2 = ok.body.token;
+  assert.equal((await call('/api/portal/inbox', { headers: { authorization: `Bearer ${t2}` } })).status, 200);
+  assert.equal((await login(code, '000001')).body.error, 'wrong_login');
+  assert.equal((await login('DK-99999', '305918')).body.error, 'wrong_login');
+  // Change PIN needs the current one
+  const auth1 = { authorization: `Bearer ${t1}` };
+  assert.equal((await call('/api/portal/pin/change', { method: 'POST', headers: auth1, json: { current: '000000', pin: '640271' } })).body.error, 'wrong_pin');
+  assert.equal((await call('/api/portal/pin/change', { method: 'POST', headers: auth1, json: { current: '305918', pin: '640271' } })).status, 200);
+  assert.equal((await login(code, '640271', '10.9.6.6')).status, 200);
+  // Sign out ends only this phone
+  assert.equal((await call('/api/portal/signout', { method: 'POST', headers: auth1, json: {} })).status, 200);
+  assert.equal((await call('/api/portal/me', { headers: auth1 })).status, 401);
+  assert.equal((await call('/api/portal/me', { headers: { authorization: `Bearer ${t2}` } })).status, 200);
+  // 5 wrong PINs lock the shop for 15 minutes, even with the right PIN, from any connection
+  for (let i = 0; i < 5; i++) await login(code, '000002', `10.9.3.${i}`);
+  assert.equal((await login(code, '640271', '10.9.4.4')).body.error, 'locked');
+  const listed = (await call('/api/admin/pharmacies')).body.find((p) => p.shopCode === code);
+  assert.equal(listed.pinSet, true);
+  assert.ok(listed.phones >= 2);
+  // Reset access: every phone signed out, PIN cleared, new invite works once
+  const reset = await call(`/api/admin/pharmacies/${add.body.id}/portal-link`, { method: 'POST', json: {} });
+  assert.equal((await call('/api/portal/me', { headers: { authorization: `Bearer ${t2}` } })).status, 401);
+  assert.equal((await login(code, '640271', '10.9.7.7')).body.error, 'wrong_login');
+  assert.ok(await claim(reset.body.link, '258036'));
   await call('/api/admin/logout', { method: 'POST', json: {} });
   cookie = '';
 });
@@ -334,7 +394,7 @@ test('pharmacy alert subscriptions: save, reject bad ones, remove', async () => 
   await call('/api/admin/login', { method: 'POST', json: { password: PW }, ip: '10.4.4.4' });
   const p = (await call('/api/admin/pharmacies')).body.find((x) => x.name === 'Example Pharmacy 2');
   const link = (await call(`/api/admin/pharmacies/${p._id}/portal-link`, { method: 'POST', json: {} })).body.link;
-  const auth = { authorization: `Bearer ${link.split('/#/p/')[1]}` };
+  const auth = { authorization: `Bearer ${await claim(link)}` };
   const sub = { endpoint: 'https://push.example.com/abc123def456', keys: { p256dh: 'BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U', auth: 'tBHItJI5svbpez7KI4CCXg' } };
   assert.equal((await call('/api/portal/push', { method: 'POST', headers: auth, json: { subscription: { endpoint: 'http://not-https' } } })).status, 400);
   assert.equal((await call('/api/portal/push', { method: 'POST', headers: auth, json: { subscription: sub } })).status, 200);
