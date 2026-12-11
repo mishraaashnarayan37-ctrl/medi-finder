@@ -70,7 +70,7 @@
   };
 
   // The results page only checks while on screen; keep checking in the background so alerts can fire.
-  // Every 20 s while the search is open, every 60 s after it closes (late replies), for up to 30 minutes.
+  // Every 20 s while the search is open, every 60 s after it closes (late replies), for up to 2 hours (several 30-minute rounds).
   const started = new Map();
   let tick = 0;
   setInterval(() => {
@@ -78,7 +78,7 @@
     const t = (/^#\/r\/([A-Za-z0-9_-]{16,64})/.exec(location.hash) || [])[1];
     if (!t) return;
     if (!started.has(t)) started.set(t, Date.now());
-    if (document.visibilityState === 'visible' || Date.now() - started.get(t) > 30 * 60_000) return;
+    if (document.visibilityState === 'visible' || Date.now() - started.get(t) > 120 * 60_000) return;
     const d = last.get(t);
     if (tick % 2 !== 0) return;
     if (d && (d.closed || d.outcome) && tick % 6 !== 0) return;

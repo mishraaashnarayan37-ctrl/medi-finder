@@ -5,7 +5,7 @@ import { waitUntil } from '@vercel/functions';
 import { q } from './db.js';
 
 const MAX_DEVICES = 5; // phones per pharmacy
-const TTL_SECONDS = 15 * 60; // an enquiry is stale after the reply window, so don't deliver late
+const TTL_SECONDS = 35 * 60; // an enquiry is stale after the 30-minute reply window, so don't deliver late
 let configured = null;
 
 export const publicKey = () => process.env.VAPID_PUBLIC_KEY || null;

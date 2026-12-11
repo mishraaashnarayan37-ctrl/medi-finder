@@ -11,7 +11,7 @@ import { admin } from './admin.js';
 import { changePin, login, portalIdentity, setupPin, signOut } from './pin.js';
 import { later, notifyPharmacies, notifyReply, publicKey, removeSubscription, saveSubscription } from './push.js';
 
-const REPLY_WINDOW_MIN = Number(process.env.REPLY_WINDOW_MIN ?? 10);
+const REPLY_WINDOW_MIN = Number(process.env.REPLY_WINDOW_MIN ?? 30);
 const RETENTION_DAYS = 7;
 const PHOTO_RETENTION_HOURS = 24;
 const STOCK_FRESH_HOURS = 24;

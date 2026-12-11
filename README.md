@@ -161,7 +161,7 @@ All paths are relative (`./assets/...`), so it works from a repo sub-path withou
 
 A search asks the **5 nearest** pharmacies (within 3 km, topped up from further out if fewer than 3 are close).
 If nobody has it, the next 5 nearest are asked **as soon as everyone asked so far has said no**, or when the
-10-minute reply window ends, and so on: up to **4 rounds (20 pharmacies), within 25 km**, nearest first.
+30-minute reply window ends, and so on: up to **4 rounds (20 pharmacies), within 25 km**, nearest first.
 It stops as soon as someone says yes, if the customer asked pharmacies to order it, or when nobody is left.
 The customer can also tap "Ask 5 more pharmacies". Rounds run when the results page checks for updates and
 after each pharmacy reply, so no scheduler is needed.
