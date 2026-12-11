@@ -67,9 +67,9 @@ Rate limits (per visitor; limits are set in `api/_lib/ratelimit.js`): 6 searches
 Open `/#/admin` and sign in with the `ADMIN_PASSWORD` environment variable (set it in Vercel →
 Settings → Environment Variables, then redeploy). Sign-in lasts 12 hours; 5 wrong tries lock it for 15 minutes.
 
-Adding a pharmacy: **Add pharmacy** (starts inactive) → **Record licence check** → **Record opt-in** →
-**Activate** → **Create private link**, and send that link to the shop's phone. Only active pharmacies
-get enquiries. Pharmacies can also apply at `/#/join`; they appear under **Applications**.
+Adding a pharmacy: fill in **Add pharmacy** and click **Add pharmacy and create its link**. It's active
+straight away and its private link is shown; send that link to the shop's phone. **Record licence check**
+and **Record opt-in** are optional notes. Only active pharmacies get enquiries. Pharmacies can also apply at `/#/join`; they appear under **Applications**.
 
 Optional: `SESSION_SECRET` signs the sign-in cookie (defaults to a value derived from `ADMIN_PASSWORD`,
 so changing the password signs everyone out).

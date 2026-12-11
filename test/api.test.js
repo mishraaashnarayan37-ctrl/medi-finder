@@ -167,10 +167,16 @@ test('pharmacy application and adding a pharmacy', async () => {
   const add = await call('/api/admin/pharmacies', { method: 'POST', json: { name: 'Shree Medical', address: 'Station Rd', area: 'Tarapur', phone: '9876543210', hours: '9 am – 9 pm', lat: 19.816, lng: 72.716, open24: false, maxPerDay: 20, licenceNumber: 'MH-123', language: 'hi' } });
   assert.equal(add.status, 200);
   const id = add.body.id;
-  assert.equal((await call(`/api/admin/pharmacies/${id}/status`, { method: 'POST', json: { status: 'active' } })).body.error, 'checks_incomplete');
+  // Added pharmacies are active straight away and come with their private link
+  assert.match(add.body.link, /\/#\/p\/[A-Za-z0-9_-]{20,}$/);
+  const me = await call('/api/portal/me', { headers: { authorization: `Bearer ${add.body.link.split('/#/p/')[1]}` } });
+  assert.equal(me.body.name, 'Shree Medical');
+  assert.equal(me.body.status, 'active');
+  // Licence check and opt-in are optional notes; pausing and re-activating needs neither
+  await call(`/api/admin/pharmacies/${id}/status`, { method: 'POST', json: { status: 'paused' } });
+  assert.equal((await call(`/api/admin/pharmacies/${id}/status`, { method: 'POST', json: { status: 'active' } })).status, 200);
   await call(`/api/admin/pharmacies/${id}/licence`, { method: 'POST', json: { verifiedBy: 'Aash', source: 'Saw certificate' } });
   await call(`/api/admin/pharmacies/${id}/opt-in`, { method: 'POST', json: { evidence: 'Form #1' } });
-  assert.equal((await call(`/api/admin/pharmacies/${id}/status`, { method: 'POST', json: { status: 'active' } })).status, 200);
   assert.equal((await call(`/api/admin/applications/${app._id}/status`, { method: 'POST', json: { status: 'converted' } })).status, 200);
   const p = (await call('/api/admin/pharmacies')).body.find((x) => x._id === id);
   assert.equal(p.status, 'active');
@@ -206,10 +212,11 @@ test('sign out', async () => {
   assert.equal((await call('/api/admin/overview')).status, 401);
 });
 
-test('an inactive pharmacy cannot switch itself on from its link', async () => {
+test('a pharmacy you set inactive cannot switch itself on from its link', async () => {
   await call('/api/admin/login', { method: 'POST', json: { password: PW }, ip: '10.7.7.7' });
   const add = await call('/api/admin/pharmacies', { method: 'POST', json: { name: 'Not Checked Yet', address: 'X Rd', area: 'Palghar', phone: '9123456780', lat: 19.7, lng: 72.76, maxPerDay: 10 } });
-  const link = (await call(`/api/admin/pharmacies/${add.body.id}/portal-link`, { method: 'POST', json: {} })).body.link;
+  await call(`/api/admin/pharmacies/${add.body.id}/status`, { method: 'POST', json: { status: 'inactive' } });
+  const link = add.body.link;
   const auth = { authorization: `Bearer ${link.split('/#/p/')[1]}` };
   assert.equal((await call('/api/portal/me', { headers: auth })).body.status, 'paused');
   assert.equal((await call('/api/portal/pause', { method: 'POST', headers: auth, json: { paused: false } })).body.error, 'not_active');

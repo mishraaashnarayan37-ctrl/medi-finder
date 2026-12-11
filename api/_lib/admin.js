@@ -236,15 +236,19 @@ async function addPharmacy(request) {
   const phone = phoneDigits(b.phone);
   if (!phone) throw new ApiError(400, 'bad_phone');
   const open24 = b.open24 === true;
+  // Active straight away, with its private link: the founder adds shops in person and sends the link.
+  const key = randomBytes(18).toString('base64url');
   const { rows: [p] } = await q(
     `INSERT INTO pharmacies (name, address, area_id, phone, hours, lat, lng, open_24h, max_per_day,
-                             licence_number, language, status)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'inactive') RETURNING id`,
+                             licence_number, language, status, portal_token_hash)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'active', $12) RETURNING id`,
     [name, address, area.id, `+${phone}`, clip(b.hours, 60) || (open24 ? '24 hours' : ''), lat, lng, open24,
-      maxPerDay, clip(b.licenceNumber, 100), b.language === 'hi' ? 'hi' : 'en'],
+      maxPerDay, clip(b.licenceNumber, 100), b.language === 'hi' ? 'hi' : 'en', sha256(key)],
   );
-  return { ok: true, id: p.id };
+  return { ok: true, id: p.id, link: portalLink(request, key) };
 }
+
+const portalLink = (request, key) => `${process.env.PUBLIC_URL ?? new URL(request.url).origin}/#/p/${key}`;
 
 async function pharmacyAction(request, id, action) {
   if (!UUID.test(id)) throw new ApiError(404, 'not_found');
@@ -285,7 +289,7 @@ async function pharmacyAction(request, id, action) {
       return { ok: true };
     case 'status': {
       if (!['active', 'paused', 'removed', 'inactive'].includes(b.status)) throw new ApiError(400, 'invalid_input');
-      if (b.status === 'active' && (!p.licence_verified_at || !p.opt_in_at)) throw new ApiError(409, 'checks_incomplete');
+      // Licence check and opt-in are optional records; they don't block activation.
       await set(
         b.status === 'removed' ? 'status = $2::pharmacy_status, portal_token_hash = NULL' : 'status = $2::pharmacy_status',
         [b.status],
@@ -296,8 +300,7 @@ async function pharmacyAction(request, id, action) {
       if (p.status === 'removed') throw new ApiError(409, 'removed');
       const key = randomBytes(18).toString('base64url');
       await set('portal_token_hash = $2', [sha256(key)]);
-      const base = process.env.PUBLIC_URL ?? new URL(request.url).origin;
-      return { ok: true, link: `${base}/#/p/${key}` };
+      return { ok: true, link: portalLink(request, key) };
     }
     default:
       throw new ApiError(404, 'not_found');
