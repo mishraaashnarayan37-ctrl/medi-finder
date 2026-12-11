@@ -1,6 +1,6 @@
-// MedFinder extras that run next to the app:
+// Dawakhana extras that run next to the app:
 // 1. Customers: alert (beep, vibration, banner, title, notification) when a pharmacy says it has the medicine.
-// 2. Pharmacies: "Turn on alerts" so the phone gets new-enquiry notifications even when MedFinder is closed.
+// 2. Pharmacies: "Turn on alerts" so the phone gets new-enquiry notifications even when Dawakhana is closed.
 // 3. Installed app: opens straight to the pharmacy's page on a pharmacy phone.
 // When this file changes, give it a new name (mf-alert.vN.js) and update index.html: /assets is cached for a year.
 (() => {
@@ -200,17 +200,17 @@
   const T = {
     en: {
       title: 'Get alerts for new enquiries',
-      text: 'Your phone will ring for each new enquiry, even when MedFinder is closed.',
+      text: 'Your phone will ring for each new enquiry, even when Dawakhana is closed.',
       on: 'Turn on alerts', later: 'Not now', pill: '🔔 Alerts on', off: 'Turn off',
-      ios: 'On iPhone: tap Share, then “Add to Home Screen”. Open MedFinder from your home screen and turn on alerts there.',
+      ios: 'On iPhone: tap Share, then “Add to Home Screen”. Open Dawakhana from your home screen and turn on alerts there.',
       blocked: 'Alerts are blocked for this site. Allow notifications for this site in your browser settings, then try again.',
       failed: 'Couldn’t turn on alerts. Check your internet and try again.',
     },
     hi: {
       title: 'नई पूछताछ के अलर्ट पाएँ',
-      text: 'हर नई पूछताछ पर आपका फ़ोन बजेगा, MedFinder बंद होने पर भी।',
+      text: 'हर नई पूछताछ पर आपका फ़ोन बजेगा, दवाखाना बंद होने पर भी।',
       on: 'अलर्ट चालू करें', later: 'अभी नहीं', pill: '🔔 अलर्ट चालू', off: 'बंद करें',
-      ios: 'iPhone पर: Share दबाएँ, फिर “Add to Home Screen”। होम स्क्रीन से MedFinder खोलें और वहाँ अलर्ट चालू करें।',
+      ios: 'iPhone पर: Share दबाएँ, फिर “Add to Home Screen”। होम स्क्रीन से दवाखाना खोलें और वहाँ अलर्ट चालू करें।',
       blocked: 'इस साइट के अलर्ट बंद हैं। ब्राउज़र सेटिंग में इस साइट के लिए नोटिफ़िकेशन की अनुमति दें, फिर दोबारा कोशिश करें।',
       failed: 'अलर्ट चालू नहीं हो सके। इंटरनेट देखें और दोबारा कोशिश करें।',
     },

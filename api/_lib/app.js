@@ -1,4 +1,4 @@
-// MedFinder API: patient, pharmacy and founder-dashboard routes.
+// Dawakhana API: patient, pharmacy and founder-dashboard routes.
 // Framework-free: takes a Web Request, returns a Web Response.
 // Used by api/router.js on Vercel and by server/dev.mjs locally.
 

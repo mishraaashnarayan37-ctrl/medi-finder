@@ -1,13 +1,13 @@
-// MedFinder service worker: shows alerts and opens the right page when one is tapped.
+// Dawakhana service worker: shows alerts and opens the right page when one is tapped.
 // It doesn't cache app files or intercept requests.
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
 
-// New-enquiry alert for a pharmacy phone (sent by the server, works even when MedFinder is closed)
+// New-enquiry alert for a pharmacy phone (sent by the server, works even when Dawakhana is closed)
 self.addEventListener('push', (e) => {
   let d = {};
-  try { d = e.data ? e.data.json() : {}; } catch { d = { title: 'MedFinder', body: e.data && e.data.text() }; }
-  e.waitUntil(self.registration.showNotification(d.title || 'New MedFinder enquiry', {
+  try { d = e.data ? e.data.json() : {}; } catch { d = { title: 'Dawakhana', body: e.data && e.data.text() }; }
+  e.waitUntil(self.registration.showNotification(d.title || 'New Dawakhana enquiry', {
     body: d.body || 'Tap to reply.',
     tag: d.tag || 'mf-enquiry',
     renotify: true,

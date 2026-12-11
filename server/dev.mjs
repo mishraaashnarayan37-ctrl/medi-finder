@@ -48,4 +48,4 @@ http
     res.writeHead(out.status, Object.fromEntries(out.headers));
     res.end(Buffer.from(await out.arrayBuffer()));
   })
-  .listen(port, () => console.log(`MedFinder running at http://localhost:${port}`));
+  .listen(port, () => console.log(`Dawakhana running at http://localhost:${port}`));

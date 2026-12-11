@@ -1,6 +1,8 @@
-# MedFinder — prototype
+# Dawakhana — prototype
 
-A clickable mobile prototype of **MedFinder**, a medicine-availability finder for a small Indian town.
+> Renamed from MedFinder to Dawakhana in December 2026. Internal names (the `x-requested-with: medfinder` header, `mf-` storage keys, the Vercel project `medfinder`) are kept so existing links and phones keep working.
+
+A clickable mobile prototype of **Dawakhana**, a medicine-availability finder for a small Indian town.
 
 - Search for a medicine, or scan its strip (on-device OCR with Tesseract)
 - See sample pharmacies reply **available / not available / can get it**, then call
@@ -77,7 +79,7 @@ so changing the password signs everyone out).
 ## Pharmacy alerts (web push)
 
 Pharmacies tap **Turn on alerts** on their private page. Their phone then gets a notification for every
-new enquiry, even when MedFinder is closed. It's free: no phone number or messaging service.
+new enquiry, even when Dawakhana is closed. It's free: no phone number or messaging service.
 Set these in Vercel (Settings, then Environment Variables) and redeploy:
 
 - `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY`: make a pair once with `npx web-push generate-vapid-keys`.
@@ -85,7 +87,7 @@ Set these in Vercel (Settings, then Environment Variables) and redeploy:
 - `VAPID_SUBJECT` (optional): a `mailto:` address or your site's URL.
 
 Alerts stop for a pharmacy's phones when it gets a new private link or is removed. On iPhone, alerts
-work only when MedFinder is added to the home screen and opened from there.
+work only when Dawakhana is added to the home screen and opened from there.
 
 ## Files and caching
 
@@ -95,7 +97,7 @@ work only when MedFinder is added to the home screen and opened from there.
   installed app on the pharmacy page.
 - `mf-sw.js`: service worker that only shows alerts; it caches nothing.
 - `fonts/`: Hind, served from this site (SIL Open Font Licence, `fonts/OFL-LICENSE.txt`).
-- `manifest.webmanifest` and `icons/`: lets people add MedFinder to their home screen as an app.
+- `manifest.webmanifest` and `icons/`: lets people add Dawakhana to their home screen as an app.
 
 ## Tests
 
