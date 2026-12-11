@@ -54,3 +54,11 @@
 .pchat .btn.wide{width:100%}
 .pchat .small{margin:0}
 .thumb .linkrow{display:flex;flex-wrap:wrap;gap:4px 16px}
+
+/* Reply, delete, legal */
+.pfrom{margin:0 0 2px!important;font-size:12.5px!important;font-weight:700;color:var(--ink)}
+.delrow{margin:18px 0 0;text-align:center}
+.delrow .link{color:var(--no)}
+.legal ul{padding-left:20px;margin:0 0 12px}
+.legal li{margin:0 0 6px;line-height:1.5}
+.legal .panel p{margin:4px 0}

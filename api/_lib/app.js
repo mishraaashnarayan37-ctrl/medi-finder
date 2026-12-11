@@ -8,7 +8,7 @@ import { indexStock, matchStock } from './stock.js';
 import { RateLimitError, cleanupRateLimits, clientId, hit, hitRead } from './ratelimit.js';
 import { ApiError, json } from './errors.js';
 import { admin } from './admin.js';
-import { later, notifyPharmacies, publicKey, removeSubscription, saveSubscription } from './push.js';
+import { later, notifyPharmacies, notifyReply, publicKey, removeSubscription, saveSubscription } from './push.js';
 
 const REPLY_WINDOW_MIN = Number(process.env.REPLY_WINDOW_MIN ?? 10);
 const RETENTION_DAYS = 7;
@@ -25,7 +25,7 @@ const AUTO_WIDEN_GRACE_MIN = 30; // only auto-widen while the reply window ended
 const NEARBY_RADIUS_KM = 10;
 const NEARBY_LIMIT = 20;
 const POSITIVE = ['available', 'arrange', 'call'];
-const MAX_MESSAGES = 10; // per enquiry, from one pharmacy
+const MAX_MESSAGES = 10; // per enquiry, from each side (pharmacy, customer)
 const MESSAGE_MAX = 300;
 const FORMS = new Set(['tablet', 'syrup', 'injection', 'other']);
 
@@ -63,12 +63,13 @@ function answerOut(a) {
 
 // Messages a pharmacy sent for one ask, oldest first (alias of asks must be k).
 const MESSAGES_AGG = `
-  (SELECT coalesce(json_agg(json_build_object('text', m.body, 'callMe', m.call_me, 'phone', m.phone, 'at', m.created_at)
+  (SELECT coalesce(json_agg(json_build_object('text', m.body, 'callMe', m.call_me, 'phone', m.phone, 'at', m.created_at, 'fromCustomer', m.from_customer)
                             ORDER BY m.created_at), '[]')
      FROM ask_messages m WHERE m.ask_id = k.id)`;
 
 const messageOut = (m) => ({
   text: m.text, callMe: m.callMe, ...(m.callMe && m.phone ? { phone: m.phone } : {}), at: iso(m.at),
+  ...(m.fromCustomer ? { fromCustomer: true } : {}),
 });
 
 const ANSWERS_AGG = `
@@ -193,6 +194,16 @@ async function cleanup() {
 
 // ---------------------------------------------------------------- public
 
+/** Operator and grievance officer, published on the Privacy and Terms pages. Set in Vercel environment variables. */
+function contactDetails() {
+  const e = process.env;
+  const c = {
+    operator: clip(e.OPERATOR_NAME, 120), name: clip(e.GRIEVANCE_NAME, 120), email: clip(e.GRIEVANCE_EMAIL, 120),
+    phone: clip(e.GRIEVANCE_PHONE, 30), address: clip(e.GRIEVANCE_ADDRESS, 300),
+  };
+  return c.name && (c.email || c.phone) ? c : null;
+}
+
 async function config(request) {
   const areas = await getAreas();
   return {
@@ -206,6 +217,7 @@ async function config(request) {
     publicUrl: process.env.PUBLIC_URL ?? new URL(request.url).origin,
     whatsapp: false,
     prescriptionPhotos: true,
+    contact: contactDetails(),
   };
 }
 
@@ -383,7 +395,7 @@ async function getRequest(token) {
     itemsOf(r.id),
     photoFlags(r.id),
     q(
-      `SELECT p.name, p.address, a.name AS area, p.phone, p.lat, p.lng, p.hours, p.open_24h,
+      `SELECT k.id AS ask_id, p.name, p.address, a.name AS area, p.phone, p.lat, p.lng, p.hours, p.open_24h,
               k.distance_km::float AS dist, ${ANSWERS_AGG} AS answers, ${MESSAGES_AGG} AS messages
          FROM asks k
          JOIN pharmacies p ON p.id = k.pharmacy_id
@@ -412,7 +424,7 @@ async function getRequest(token) {
     waLinked: false,
     photos,
     pharmacies: phs.map((p) => ({
-      name: p.name, address: p.address, area: p.area, phone: p.phone, lat: p.lat, lng: p.lng,
+      id: p.ask_id, name: p.name, address: p.address, area: p.area, phone: p.phone, lat: p.lat, lng: p.lng,
       hours: p.hours, open24: p.open_24h, distanceKm: p.dist, answers: p.answers.map(answerOut),
       messages: p.messages.map(messageOut),
     })),
@@ -457,6 +469,42 @@ async function requestAction(token, action, request) {
     later(notifyPharmacies(r.id, picks.map((p) => p.id)));
     return { ok: true };
   });
+}
+
+/** The customer replies to a pharmacy that wrote to them. Their phone number is never asked for. */
+async function customerMessage(token, request) {
+  const b = await readJson(request);
+  const text = clip(b.text, MESSAGE_MAX).replace(/\s+/g, ' ');
+  if (!text) throw new ApiError(400, 'empty_message');
+  const pharmacyId = await tx(async (c) => {
+    const r = await findRequest(token, c);
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(String(b.askId ?? ''))) {
+      throw new ApiError(404, 'not_found');
+    }
+    const { rows: [k] } = await c.query(
+      'SELECT id, pharmacy_id FROM asks WHERE id = $1 AND request_id = $2 FOR UPDATE',
+      [String(b.askId ?? ''), r.id],
+    );
+    if (!k) throw new ApiError(404, 'not_found');
+    const { rows: [m] } = await c.query(
+      `SELECT count(*) FILTER (WHERE NOT from_customer)::int AS ph, count(*) FILTER (WHERE from_customer)::int AS me
+         FROM ask_messages WHERE ask_id = $1`,
+      [k.id],
+    );
+    if (!m.ph) throw new ApiError(409, 'no_conversation'); // customers can only reply, not start chats
+    if (m.me >= MAX_MESSAGES) throw new ApiError(429, 'too_many_messages');
+    await c.query('INSERT INTO ask_messages (ask_id, body, from_customer) VALUES ($1, $2, true)', [k.id, text]);
+    return k.pharmacy_id;
+  });
+  later(notifyReply(pharmacyId, text));
+  return { ok: true };
+}
+
+/** The customer deletes their search now: request, answers, messages and photos (DPDP right to erasure). */
+async function deleteRequest(token) {
+  const r = await findRequest(token);
+  await q('DELETE FROM requests WHERE id = $1', [r.id]);
+  return { ok: true };
 }
 
 async function photoResponse(requestId, kind) {
@@ -615,7 +663,7 @@ async function portalMessage(ph, askId, request) {
   return tx(async (c) => {
     const { rows: [k] } = await c.query('SELECT id FROM asks WHERE id = $1 AND pharmacy_id = $2 FOR UPDATE', [askId, ph.id]);
     if (!k) throw new ApiError(404, 'not_found');
-    const { rows: [{ n }] } = await c.query('SELECT count(*)::int AS n FROM ask_messages WHERE ask_id = $1', [askId]);
+    const { rows: [{ n }] } = await c.query('SELECT count(*)::int AS n FROM ask_messages WHERE ask_id = $1 AND NOT from_customer', [askId]);
     if (n >= MAX_MESSAGES) throw new ApiError(429, 'too_many_messages');
     await c.query('INSERT INTO ask_messages (ask_id, body, call_me, phone) VALUES ($1, $2, $3, $4)', [askId, text, callMe, phone]);
     if (callMe) {
@@ -658,6 +706,14 @@ async function route(request, path, url, id) {
   }
 
   if ((r = /^\/api\/requests\/([\w-]{16,64})$/.exec(path)) && m === 'GET') return getRequest(r[1]);
+  if ((r = /^\/api\/requests\/([\w-]{16,64})$/.exec(path)) && m === 'DELETE') {
+    await hit('requestAct', id);
+    return deleteRequest(r[1]);
+  }
+  if ((r = /^\/api\/requests\/([\w-]{16,64})\/message$/.exec(path)) && m === 'POST') {
+    await hit('requestAct', id);
+    return customerMessage(r[1], request);
+  }
   if ((r = /^\/api\/requests\/([\w-]{16,64})\/(arrange|wider|outcome)$/.exec(path)) && m === 'POST') {
     await hit('requestAct', id);
     return requestAction(r[1], r[2], request);

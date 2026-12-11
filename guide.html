@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Dawakhana: guide for pharmacies</title>
+<meta name="description" content="How a pharmacy uses Dawakhana: replying to medicine enquiries in one tap. Printable, English and Hindi.">
+<meta name="theme-color" content="#0A5C45">
+<link rel="icon" href="/favicon.svg?v=2" type="image/svg+xml">
+<style>
+@font-face{font-family:Hind;font-weight:400;font-display:swap;src:url(/fonts/hind-latin-400.woff2) format("woff2");unicode-range:U+0000-00FF,U+2000-206F}
+@font-face{font-family:Hind;font-weight:700;font-display:swap;src:url(/fonts/hind-latin-700.woff2) format("woff2");unicode-range:U+0000-00FF,U+2000-206F}
+@font-face{font-family:Hind;font-weight:400;font-display:swap;src:url(/fonts/hind-devanagari-400.woff2) format("woff2");unicode-range:U+0900-097F,U+200C-200D,U+20B9,U+25CC}
+@font-face{font-family:Hind;font-weight:700;font-display:swap;src:url(/fonts/hind-devanagari-700.woff2) format("woff2");unicode-range:U+0900-097F,U+200C-200D,U+20B9,U+25CC}
+:root{--ink:#0A5C45;--gold:#F2A900;--text:#13201B;--muted:#4D5E56;--line:#D5E2DB;--soft:#E2F2EA}
+*{box-sizing:border-box}
+body{margin:0;font:16px/1.5 Hind,system-ui,sans-serif;color:var(--text);background:#F4F8F6}
+.page{max-width:800px;margin:0 auto;padding:24px 20px 40px;background:#fff}
+header{display:flex;align-items:center;gap:12px;padding-bottom:14px;border-bottom:3px solid var(--ink)}
+header svg{flex:none}
+header h1{margin:0;font-size:26px;line-height:1.15}
+header p{margin:2px 0 0;color:var(--muted)}
+.cols{display:grid;grid-template-columns:1fr 1fr;gap:22px;margin-top:18px}
+h2{margin:0 0 8px;font-size:19px;color:var(--ink)}
+ol{margin:0;padding:0;list-style:none;counter-reset:s}
+ol li{counter-increment:s;position:relative;padding:0 0 12px 40px}
+ol li::before{content:counter(s);position:absolute;left:0;top:0;width:28px;height:28px;border-radius:50%;background:var(--gold);color:#2B1D00;font-weight:700;display:grid;place-items:center}
+ol li b{display:block}
+.box{margin-top:18px;padding:12px 16px;border:1.5px solid var(--line);border-radius:14px;background:var(--soft)}
+.box h2{font-size:17px}
+.box ul{margin:0;padding-left:20px}
+.box li{margin:2px 0}
+.btns{margin:4px 0 6px;display:flex;flex-wrap:wrap;gap:6px}
+.btns span{padding:3px 10px;border-radius:999px;border:1.5px solid var(--ink);font-weight:700;font-size:14px}
+.btns span.y{background:var(--ink);color:#fff}
+footer{margin-top:18px;padding-top:10px;border-top:1px solid var(--line);color:var(--muted);font-size:14px}
+.print{display:inline-block;margin:12px 0 0;padding:10px 18px;border:0;border-radius:12px;background:var(--ink);color:#fff;font:700 16px Hind,system-ui,sans-serif;cursor:pointer}
+@media (max-width:640px){.cols{grid-template-columns:1fr}}
+@media print{body{background:#fff}.page{padding:0;max-width:none}.print{display:none}@page{size:A4;margin:12mm}}
+</style>
+</head>
+<body>
+<main class="page">
+  <header>
+    <svg viewBox="0 0 32 32" width="48" height="48" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#0E8A5F"/><path d="M16 5c-4.8 0-8.6 3.8-8.6 8.5 0 6 7.1 12.3 8.1 13.1a.8.8 0 0 0 1 0c1-.8 8.1-7.1 8.1-13.1C24.6 8.8 20.8 5 16 5z" fill="#fff"/><path d="M14.6 9.6h2.8v2.6H20V15h-2.6v2.6h-2.8V15H12v-2.8h2.6z" fill="#0E8A5F"/></svg>
+    <div>
+      <h1>Dawakhana: guide for pharmacies</h1>
+      <p lang="hi">दवाखाना: फ़ार्मेसी के लिए गाइड</p>
+    </div>
+  </header>
+
+  <div class="cols">
+    <section>
+      <h2>How it works</h2>
+      <ol>
+        <li><b>Open your private link</b>Keep it on the shop phone. Tap “Add to Home Screen” so it opens like an app.</li>
+        <li><b>Turn on alerts</b>Tap “Turn on alerts”. The phone rings for each new enquiry, even when the page is closed.</li>
+        <li><b>Reply in one tap</b>A customer nearby asks for a medicine. Choose:
+          <span class="btns"><span class="y">Available</span><span>Not available</span><span>Can get by evening</span><span>Can get by tomorrow</span><span>Ask them to call</span></span>
+          Please reply within 10 minutes.</li>
+        <li><b>Send a message if needed</b>For example “We have it, 2 strips left”, or tap “Ask them to call” to share the shop number.</li>
+        <li><b>The customer calls or comes in</b>The sale happens at your counter, as usual.</li>
+      </ol>
+    </section>
+    <section lang="hi">
+      <h2>यह कैसे काम करता है</h2>
+      <ol>
+        <li><b>अपना निजी लिंक खोलें</b>इसे दुकान के फ़ोन पर रखें। “Add to Home Screen” दबाएँ, ताकि यह ऐप की तरह खुले।</li>
+        <li><b>अलर्ट चालू करें</b>“अलर्ट चालू करें” दबाएँ। हर नई पूछताछ पर फ़ोन बजेगा, पेज बंद होने पर भी।</li>
+        <li><b>एक टैप में जवाब दें</b>पास का ग्राहक दवा पूछता है। चुनें:
+          <span class="btns"><span class="y">उपलब्ध है</span><span>उपलब्ध नहीं</span><span>शाम तक मँगा देंगे</span><span>कल तक मँगा देंगे</span><span>कॉल करने को कहें</span></span>
+          कृपया 10 मिनट के अंदर जवाब दें।</li>
+        <li><b>ज़रूरत हो तो संदेश भेजें</b>जैसे “दवा है, 2 पत्ते बचे हैं”, या दुकान का नंबर देने के लिए “कॉल करने को कहें” दबाएँ।</li>
+        <li><b>ग्राहक कॉल करता है या दुकान आता है</b>बिक्री हमेशा की तरह आपके काउंटर पर होती है।</li>
+      </ol>
+    </section>
+  </div>
+
+  <div class="box">
+    <h2>Rules / नियम</h2>
+    <ul>
+      <li>Say “Available” only if you have it. <span lang="hi">“उपलब्ध है” तभी कहें जब दवा सच में हो।</span></li>
+      <li>Sell only at your shop under your drug licence, and check a valid prescription where one is needed (Schedule H, H1, X). <span lang="hi">बिक्री सिर्फ़ अपनी दुकान से, अपने ड्रग लाइसेंस के तहत करें, और जहाँ ज़रूरी हो वहाँ सही पर्चा देखें।</span></li>
+      <li>No advertising, cure claims, discounts or home-delivery offers in messages. <span lang="hi">संदेशों में विज्ञापन, इलाज के दावे, छूट या होम डिलीवरी की पेशकश न करें।</span></li>
+      <li>Customers stay anonymous: don’t try to find out who they are. <span lang="hi">ग्राहक की पहचान जानने की कोशिश न करें।</span></li>
+      <li>Keep your link private. Lost it? Ask the Dawakhana team for a new one. <span lang="hi">लिंक किसी को न दें। खो जाए तो दवाखाना टीम से नया लिंक माँगें।</span></li>
+    </ul>
+  </div>
+
+  <div class="box">
+    <h2>Free for pharmacies during the pilot / पायलट के दौरान मुफ़्त</h2>
+    <ul>
+      <li>Customers who are already looking for a medicine find your shop. <span lang="hi">जो ग्राहक पहले से दवा ढूँढ रहे हैं, वे आपकी दुकान तक पहुँचते हैं।</span></li>
+      <li>See which medicines people asked for that you didn’t have. <span lang="hi">देखें कि लोगों ने कौन सी दवाएँ माँगीं जो आपके पास नहीं थीं।</span></li>
+    </ul>
+  </div>
+
+  <footer>dawakhana-boisar.vercel.app · Boisar · Tarapur · Palghar</footer>
+  <button class="print" type="button" onclick="window.print()">Print this guide / गाइड प्रिंट करें</button>
+</main>
+</body>
+</html>

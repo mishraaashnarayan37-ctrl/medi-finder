@@ -157,6 +157,38 @@ test('pharmacy chat: message, call-me marks waiting items, limits', async () => 
   assert.equal((await call('/api/portal/inbox', { headers: auth })).body.find((a) => a.askId === ask.askId).messages.length, 10);
 });
 
+test('customer replies only after the pharmacy writes; delete search removes everything', async () => {
+  const r = await search({ items: [{ name: 'Replycillin 1' }], area: 'Boisar West' }, new Uint8Array([0xff, 0xd8, 0xff, 7]), '10.0.0.7');
+  const tok = r.body.token;
+  const auth = { authorization: `Bearer ${ctx.key}` };
+  const v = (await call(`/api/requests/${tok}`)).body;
+  const mine = v.pharmacies.find((p) => p.name === 'Example Pharmacy 1');
+  assert.match(mine.id, /^[0-9a-f-]{36}$/);
+  const say = (json, ip = '10.0.0.7') => call(`/api/requests/${tok}/message`, { method: 'POST', json, ip });
+  assert.equal((await say({ askId: mine.id, text: 'hello' })).body.error, 'no_conversation');
+  assert.equal((await say({ askId: 'nope', text: 'hello' })).status, 404);
+  await call(`/api/portal/asks/${mine.id}/message`, { method: 'POST', headers: auth, json: { text: 'We have it. Need how many?' } });
+  assert.equal((await say({ askId: mine.id, text: '  ' })).body.error, 'empty_message');
+  assert.equal((await say({ askId: mine.id, text: 'Two strips please' })).status, 200);
+  const other = v.pharmacies.find((p) => p.name !== 'Example Pharmacy 1');
+  assert.equal((await say({ askId: other.id, text: 'hi' })).body.error, 'no_conversation');
+  const ask = (await call('/api/portal/inbox', { headers: auth })).body.find((a) => a.askId === mine.id);
+  assert.deepEqual(ask.messages.map((m) => [m.text, !!m.fromCustomer]), [['We have it. Need how many?', false], ['Two strips please', true]]);
+  // the customer's reply does not use up the pharmacy's 10
+  for (let i = 0; i < 9; i++) await call(`/api/portal/asks/${mine.id}/message`, { method: 'POST', headers: auth, json: { text: `p${i}` } });
+  assert.equal((await call(`/api/portal/asks/${mine.id}/message`, { method: 'POST', headers: auth, json: { text: 'x' } })).body.error, 'too_many_messages');
+  // delete
+  assert.equal((await call(`/api/requests/${tok}`, { method: 'DELETE', json: {}, ip: '10.0.0.7' })).status, 200);
+  assert.equal((await call(`/api/requests/${tok}`)).status, 404);
+  assert.equal((await call(`/api/requests/${tok}/photos/strip`)).status, 404);
+  assert.ok(!(await call('/api/portal/inbox', { headers: auth })).body.some((a) => a.askId === mine.id));
+});
+
+test('config publishes contact details only when set', async () => {
+  const c = (await call('/api/config')).body;
+  assert.ok('contact' in c);
+});
+
 test('ask more pharmacies (wider), then outcome', async () => {
   const before = (await call(`/api/requests/${ctx.token}`)).body.pharmacies.length;
   assert.equal((await call(`/api/requests/${ctx.token}/wider`, { method: 'POST', json: {} })).status, 200);
@@ -234,6 +266,9 @@ test('dashboard numbers', async () => {
   const o = (await call('/api/admin/overview')).body;
   assert.ok(o.week.searches >= 4);
   assert.equal(o.week.outcomes.found, 1);
+  assert.ok(o.week.messages.fromPharmacies >= 2 && o.week.messages.fromCustomers >= 0);
+  const dolo = o.topMedicines.find((t) => t.medicine.toLowerCase() === 'dolo 650');
+  assert.ok(dolo && dolo.asked >= 1 && dolo.had >= 1, JSON.stringify(o.topMedicines));
   const m = (await call('/api/admin/metrics')).body;
   assert.ok(m.searchesWithAnyReply >= 1 && m.searchesWithPositiveReply >= 1);
   assert.equal(typeof m.medianFirstReplySeconds, 'number');

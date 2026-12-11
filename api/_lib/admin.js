@@ -88,8 +88,24 @@ async function overview() {
           JOIN asks a ON a.id = n.ask_id WHERE a.sent_at > now() - interval '7 days') AS auto,
        (SELECT count(*)::int FROM requests WHERE created_at > now() - interval '7 days' AND outcome = 'found') AS found,
        (SELECT count(*)::int FROM requests WHERE created_at > now() - interval '7 days' AND outcome = 'not_found') AS not_found,
-       (SELECT count(*)::int FROM requests WHERE created_at > now() - interval '7 days' AND outcome = 'did_not_try') AS did_not_try`,
+       (SELECT count(*)::int FROM requests WHERE created_at > now() - interval '7 days' AND outcome = 'did_not_try') AS did_not_try,
+       (SELECT count(*)::int FROM ask_messages WHERE created_at > now() - interval '7 days' AND NOT from_customer) AS msg_ph,
+       (SELECT count(*)::int FROM ask_messages WHERE created_at > now() - interval '7 days' AND from_customer) AS msg_cu`,
     [STOCK_FRESH_HOURS],
+  );
+  // Most asked medicines this week, and how often a nearby pharmacy had them (or could get them)
+  const { rows: top } = await q(
+    `SELECT min(trim(i.name || ' ' || coalesce(i.strength, ''))) AS medicine,
+            count(*)::int AS asked,
+            count(*) FILTER (WHERE EXISTS (
+              SELECT 1 FROM asks a JOIN answers n ON n.ask_id = a.id
+               WHERE a.request_id = i.request_id AND n.item_position = i.position
+                 AND n.status IN ('available', 'arrange', 'call')))::int AS had
+       FROM request_items i JOIN requests r ON r.id = i.request_id
+      WHERE r.created_at > now() - interval '7 days'
+      GROUP BY lower(trim(i.name || ' ' || coalesce(i.strength, '')))
+      ORDER BY asked DESC, medicine
+      LIMIT 15`,
   );
   return {
     applicationsWaiting: r.apps,
@@ -97,7 +113,9 @@ async function overview() {
     week: {
       searches: r.searches, noCoverage: r.no_cov, enquiriesForPharmacists: r.for_ph, enquiriesAnswered: r.answered,
       autoAnswered: r.auto, outcomes: { found: r.found, notFound: r.not_found, didNotTry: r.did_not_try },
+      messages: { fromPharmacies: r.msg_ph, fromCustomers: r.msg_cu },
     },
+    topMedicines: top,
   };
 }
 

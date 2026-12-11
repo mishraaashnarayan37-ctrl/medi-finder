@@ -88,9 +88,28 @@ export async function notifyPharmacies(requestId, pharmacyIds) {
     [requestId],
   );
   if (!r) return 0;
+  return sendAll(subs, (s) => ({ ...message(s.language, { items: r.items, area: r.area, noName: r.no_name }), tag: `mf-${requestId}` }));
+}
+
+/** Alert a pharmacy's phones that a customer replied to its message. */
+export async function notifyReply(pharmacyId, text) {
+  if (!ready()) return 0;
+  const { rows: subs } = await q(
+    `SELECT s.endpoint, s.p256dh, s.auth, p.language
+       FROM push_subscriptions s JOIN pharmacies p ON p.id = s.pharmacy_id
+      WHERE s.pharmacy_id = $1 AND p.status = 'active'`,
+    [pharmacyId],
+  );
+  const short = text.length > 120 ? `${text.slice(0, 117)}…` : text;
+  return sendAll(subs, (s) => (s.language === 'hi'
+    ? { title: 'ग्राहक का जवाब', body: short, tag: `mf-reply-${pharmacyId}` }
+    : { title: 'A customer replied', body: short, tag: `mf-reply-${pharmacyId}` }));
+}
+
+async function sendAll(subs, payloadFor) {
   let sent = 0;
   await Promise.allSettled(subs.map(async (s) => {
-    const payload = JSON.stringify({ ...message(s.language, { items: r.items, area: r.area, noName: r.no_name }), tag: `mf-${requestId}` });
+    const payload = JSON.stringify(payloadFor(s));
     try {
       await webpush.sendNotification(
         { endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } },

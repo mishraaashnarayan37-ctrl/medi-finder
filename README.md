@@ -134,3 +134,15 @@ All paths are relative (`./assets/...`), so it works from a repo sub-path withou
   "call us". The customer sees them on the results page, phone numbers are tappable, and the alert script
   (`mf-alert.v5.js`) beeps and notifies on each new message. Messages are deleted with the request after 7 days.
   API: `POST /api/portal/asks/:askId/message` `{ text, callMe }`.
+
+## Customer replies, deleting a search, legal pages
+
+- Customers can **reply** to a pharmacy that wrote to them (`POST /api/requests/:token/message` `{ askId, text }`; up to
+  10 per side). They can't start a chat. The pharmacy's phone gets an alert; its page counts unanswered replies.
+- **Delete this search** (`DELETE /api/requests/:token`) removes the request, answers, messages and photos at once.
+- **Privacy notice and Terms** follow the DPDP Act 2023 / Rules 2025, IT (Intermediary) Rules 2021 and drug-law
+  limits (no selling, prices, delivery or cure claims). The Grievance Officer shown on them comes from Vercel
+  environment variables: `GRIEVANCE_NAME`, `GRIEVANCE_EMAIL` and/or `GRIEVANCE_PHONE`, optional `GRIEVANCE_ADDRESS`
+  and `OPERATOR_NAME`. Not legal advice: have a lawyer review before a wide launch.
+- `guide.html`: printable one-page guide for pharmacies (English and Hindi), linked from each pharmacy's page.
+- Admin overview: chat messages this week and the most asked medicines with how often a pharmacy had them.

@@ -87,7 +87,7 @@
       (ph.answers || []).forEach((a, i) => {
         if (POSITIVE[a.status]) found.push({ key: `${ph.name}|${i}|${a.status}`, ph, a, i });
       });
-      (ph.messages || []).forEach((m, n) => found.push({ key: `${ph.name}|msg|${n}`, ph, msg: m }));
+      (ph.messages || []).forEach((m, n) => { if (!m.fromCustomer) found.push({ key: `${ph.name}|msg|${n}`, ph, msg: m }); });
     }
     const known = seen.get(token);
     if (!known) { seen.set(token, new Set(found.map((x) => x.key))); return; } // first look: no alert
