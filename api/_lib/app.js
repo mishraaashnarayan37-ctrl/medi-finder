@@ -205,7 +205,7 @@ async function config(request) {
     photoRetentionHours: PHOTO_RETENTION_HOURS,
     publicUrl: process.env.PUBLIC_URL ?? new URL(request.url).origin,
     whatsapp: false,
-    prescriptionPhotos: false,
+    prescriptionPhotos: true,
   };
 }
 
@@ -285,7 +285,8 @@ async function createRequest(request) {
       form: FORMS.has(it.form) ? it.form : 'other',
     }));
   const strip = await readPhoto(form.get('strip'));
-  if (!items.length && !strip) throw new ApiError(400, 'need_name_or_photo');
+  const crop = await readPhoto(form.get('crop')); // the part of a prescription the customer chose (and ticked)
+  if (!items.length && !strip && !crop) throw new ApiError(400, 'need_name_or_photo');
 
   const areas = await getAreas();
   let near = null;
@@ -320,6 +321,12 @@ async function createRequest(request) {
       await c.query(
         `INSERT INTO request_photos (request_id, kind, content_type, data) VALUES ($1, 'strip', $2, $3)`,
         [req.id, strip.type, strip.data],
+      );
+    }
+    if (crop) {
+      await c.query(
+        `INSERT INTO request_photos (request_id, kind, content_type, data) VALUES ($1, 'crop', $2, $3)`,
+        [req.id, crop.type, crop.data],
       );
     }
     const origin = near ?? area;

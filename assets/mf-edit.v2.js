@@ -1,21 +1,25 @@
-// Dawakhana photo editor: rotate, crop and cover parts of a medicine or prescription photo before it is sent.
-// window.mfEditPhoto(blob, lang) -> Promise<Blob | null>  (null = cancelled). Everything happens on the phone.
+// Dawakhana photo editor: tick the medicines needed on a prescription, and rotate, crop or cover parts of a photo.
+// window.mfEditPhoto(blob, lang, { mode: 'tick' }) -> Promise<Blob | null>  (null = cancelled). All on the phone.
 // When this file changes, give it a new name (mf-edit.vN.js) and update index.html: /assets is cached for a year.
 (() => {
   const TEXT = {
     en: {
-      title: 'Edit photo', rotate: 'Rotate', crop: 'Crop', hide: 'Cover', undo: 'Undo', reset: 'Start again',
+      title: 'Edit photo', titleTick: 'Tick the medicines you need', tick: 'Tick', rotate: 'Rotate', crop: 'Crop', hide: 'Cover', undo: 'Undo', reset: 'Start again',
       cancel: 'Cancel', use: 'Use this photo', apply: 'Apply crop', back: 'Back', close: 'Close',
       hint: 'Rotate it, crop it to the medicine, or cover names and numbers you don’t want to share.',
       hintCrop: 'Drag a box around the part to keep.',
+      hintTick: 'Tap each medicine you need to put a tick on it. Or drag across a line to highlight it.',
+      ticked: (n) => (n === 1 ? '1 medicine ticked' : `${n} medicines ticked`),
       hintHide: 'Drag over anything to cover it, like a name, address or phone number.',
       err: 'Couldn’t open this photo. Try another one.',
     },
     hi: {
-      title: 'फ़ोटो एडिट करें', rotate: 'घुमाएँ', crop: 'काटें', hide: 'छिपाएँ', undo: 'वापस', reset: 'फिर से शुरू',
+      title: 'फ़ोटो एडिट करें', titleTick: 'जो दवाएँ चाहिए उन पर टिक लगाएँ', tick: 'टिक', rotate: 'घुमाएँ', crop: 'काटें', hide: 'छिपाएँ', undo: 'वापस', reset: 'फिर से शुरू',
       cancel: 'रद्द करें', use: 'यह फ़ोटो भेजें', apply: 'काटें', back: 'वापस', close: 'बंद करें',
       hint: 'फ़ोटो घुमाएँ, सिर्फ़ दवा वाला हिस्सा रखें, या नाम और नंबर छिपाएँ जो आप नहीं भेजना चाहते।',
       hintCrop: 'जो हिस्सा रखना है उसके चारों ओर बॉक्स बनाएँ।',
+      hintTick: 'जो दवा चाहिए उस पर टैप करें, टिक लग जाएगा। या पूरी लाइन पर उँगली फेरकर उसे हाइलाइट करें।',
+      ticked: (n) => `${n} दवा पर टिक लगा`,
       hintHide: 'जो छिपाना है उस पर उँगली फेरें, जैसे नाम, पता या फ़ोन नंबर।',
       err: 'यह फ़ोटो नहीं खुली। कोई दूसरी फ़ोटो चुनें।',
     },
@@ -24,6 +28,7 @@
   const COVER = '#1d2622';
 
   const ICON = {
+    tick: '<circle cx="12" cy="12" r="9"/><path d="m8 12.5 2.7 2.7L16 9.8"/>',
     rotate: '<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>',
     crop: '<path d="M6 2v14a2 2 0 0 0 2 2h14"/><path d="M18 22V8a2 2 0 0 0-2-2H2"/>',
     hide: '<rect x="3" y="7" width="18" height="10" rx="2"/><path d="m3 17 18-10"/>',
@@ -70,7 +75,7 @@
     return c;
   }
 
-  window.mfEditPhoto = async function mfEditPhoto(blob, lang) {
+  window.mfEditPhoto = async function mfEditPhoto(blob, lang, opts = {}) {
     const t = TEXT[lang === 'hi' ? 'hi' : 'en'];
     let img;
     try { img = await loadImage(blob); } catch { alert(t.err); return null; }
@@ -79,9 +84,9 @@
     const s0 = Math.min(1, MAX_EDGE / Math.max(img.naturalWidth, img.naturalHeight));
     let work = canvasOf(img.naturalWidth * s0, img.naturalHeight * s0);
     work.getContext('2d').drawImage(img, 0, 0, work.width, work.height);
-    const original = work;
     const history = [];
-    let mode = null; // null | 'crop' | 'hide'
+    let mode = opts.mode === 'tick' ? 'tick' : null; // null | 'tick' | 'crop' | 'hide'
+    let ticks = 0;
     let sel = null; // {x0,y0,x1,y1} in image pixels
     let drag = null;
     let edited = false;
@@ -91,12 +96,13 @@
     root.className = 'mfe';
     root.setAttribute('role', 'dialog');
     root.setAttribute('aria-modal', 'true');
-    root.setAttribute('aria-label', t.title);
+    root.setAttribute('aria-label', mode === 'tick' ? t.titleTick : t.title);
     root.innerHTML = `
-      <div class="mfe-top"><h2>${t.title}</h2><button type="button" class="mfe-x" data-a="cancel" aria-label="${t.close}">${svg('close')}</button></div>
+      <div class="mfe-top"><h2>${mode === 'tick' ? t.titleTick : t.title}</h2><button type="button" class="mfe-x" data-a="cancel" aria-label="${t.close}">${svg('close')}</button></div>
       <p class="mfe-hint" aria-live="polite"></p>
       <div class="mfe-stage"><canvas></canvas></div>
       <div class="mfe-tools">
+        <button type="button" class="mfe-tool" data-a="tick" aria-pressed="false">${svg('tick')}<span>${t.tick}</span></button>
         <button type="button" class="mfe-tool" data-a="rotate">${svg('rotate')}<span>${t.rotate}</span></button>
         <button type="button" class="mfe-tool" data-a="crop" aria-pressed="false">${svg('crop')}<span>${t.crop}</span></button>
         <button type="button" class="mfe-tool" data-a="hide" aria-pressed="false">${svg('hide')}<span>${t.hide}</span></button>
@@ -155,6 +161,12 @@
         g.setLineDash([6, 5]);
         g.strokeRect(x, y, w, h);
         g.setLineDash([]);
+      } else if (mode === 'tick') {
+        g.fillStyle = 'rgba(255,214,10,.35)';
+        g.fillRect(x, y, w, h);
+        g.strokeStyle = '#16A34A';
+        g.lineWidth = 2;
+        g.strokeRect(x, y, w, h);
       } else if (mode === 'hide') {
         g.fillStyle = 'rgba(29,38,34,.85)';
         g.fillRect(x, y, w, h);
@@ -165,7 +177,9 @@
     }
 
     function refresh() {
-      hint.textContent = mode === 'crop' ? t.hintCrop : mode === 'hide' ? t.hintHide : t.hint;
+      hint.textContent = mode === 'crop' ? t.hintCrop : mode === 'hide' ? t.hintHide
+        : mode === 'tick' ? (ticks ? `${t.ticked(ticks)}. ${t.hintTick}` : t.hintTick) : t.hint;
+      btn('tick').setAttribute('aria-pressed', String(mode === 'tick'));
       btn('crop').setAttribute('aria-pressed', String(mode === 'crop'));
       btn('hide').setAttribute('aria-pressed', String(mode === 'hide'));
       btn('undo').disabled = !history.length;
@@ -181,10 +195,11 @@
       }
     }
 
-    function commit(next) {
-      history.push(work);
+    function commit(next, nextTicks = ticks) {
+      history.push({ c: work, n: ticks });
       if (history.length > 12) history.shift();
       work = next;
+      ticks = nextTicks;
       edited = true;
       layout();
       refresh();
@@ -206,6 +221,44 @@
       sel = null;
       mode = null;
       commit(next);
+    }
+
+    // A green tick badge at (cx, cy); a drag also highlights the line it covers.
+    function applyTick() {
+      const b = norm(sel);
+      sel = null;
+      const next = canvasOf(work.width, work.height);
+      const g = next.getContext('2d');
+      g.drawImage(work, 0, 0);
+      const r = Math.max(12, Math.round(Math.max(work.width, work.height) * 0.03));
+      let cx = b.x, cy = b.y;
+      if (b.w > 12 || b.h > 12) {
+        g.fillStyle = 'rgba(255,214,10,.35)';
+        g.fillRect(b.x, b.y, b.w, b.h);
+        g.strokeStyle = 'rgba(22,163,74,.9)';
+        g.lineWidth = Math.max(2, r / 6);
+        g.strokeRect(b.x, b.y, b.w, b.h);
+        cx = Math.max(r + 2, b.x - r * 0.4);
+        cy = b.y + b.h / 2;
+      }
+      cx = Math.min(work.width - r - 2, Math.max(r + 2, cx));
+      cy = Math.min(work.height - r - 2, Math.max(r + 2, cy));
+      g.beginPath();
+      g.arc(cx, cy, r, 0, Math.PI * 2);
+      g.fillStyle = '#16A34A';
+      g.fill();
+      g.lineWidth = Math.max(2, r / 5);
+      g.strokeStyle = '#fff';
+      g.stroke();
+      g.beginPath();
+      g.moveTo(cx - r * 0.45, cy + r * 0.02);
+      g.lineTo(cx - r * 0.1, cy + r * 0.38);
+      g.lineTo(cx + r * 0.5, cy - r * 0.35);
+      g.lineCap = 'round';
+      g.lineJoin = 'round';
+      g.lineWidth = Math.max(2.5, r / 3.2);
+      g.stroke();
+      commit(next, ticks + 1);
     }
 
     function applyCover() {
@@ -248,6 +301,7 @@
       if (drag !== e.pointerId) return;
       drag = null;
       if (mode === 'hide' && sel) applyCover();
+      else if (mode === 'tick' && sel) applyTick();
       else refresh();
     };
     view.addEventListener('pointerup', up);
@@ -288,8 +342,8 @@
         if (!b || b.disabled) return;
         const a = b.dataset.a;
         if (a === 'rotate') rotate();
-        else if (a === 'crop' || a === 'hide') setMode(a);
-        else if (a === 'undo' && history.length) { work = history.pop(); edited = work !== original || history.length > 0; sel = null; layout(); refresh(); }
+        else if (a === 'crop' || a === 'hide' || a === 'tick') setMode(a);
+        else if (a === 'undo' && history.length) { const h = history.pop(); work = h.c; ticks = h.n; edited = history.length > 0; sel = null; layout(); refresh(); }
         else if (a === 'use') { if (mode === 'crop') { if (sel) applyCrop(); } else done(true); }
         else if (a === 'cancel') { if (mode === 'crop' && !b.classList.contains('mfe-x')) setMode('crop'); else done(false); }
       });

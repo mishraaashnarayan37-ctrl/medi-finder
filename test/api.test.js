@@ -112,6 +112,23 @@ test('"who can get it" turns not-available into asking, then pharmacy can arrang
   assert.equal(mine.answers[1].when, 'tomorrow');
 });
 
+test('prescription photo only: pharmacy and customer can see it', async () => {
+  const fd = new FormData();
+  fd.append('payload', JSON.stringify({ consent: true, lang: 'en', tonight: false, items: [], area: 'Boisar West' }));
+  fd.append('crop', new Blob([new Uint8Array([0xff, 0xd8, 0xff, 9])], { type: 'image/jpeg' }), 'crop.jpg');
+  const r = await call('/api/requests', { method: 'POST', body: fd, ip: '10.0.0.9' });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  const v = (await call(`/api/requests/${r.body.token}`)).body;
+  assert.equal(v.noName, true);
+  assert.deepEqual(v.photos, { strip: false, crop: true });
+  assert.equal(new Uint8Array((await call(`/api/requests/${r.body.token}/photos/crop`)).body)[3], 9);
+  const auth = { authorization: `Bearer ${ctx.key}` };
+  const ask = (await call('/api/portal/inbox', { headers: auth })).body.find((a) => a.noName && a.photos.crop);
+  assert.ok(ask, 'prescription enquiry in inbox');
+  assert.equal((await call(`/api/portal/photos/${ask.askId}/crop`, { headers: auth })).status, 200);
+  assert.equal((await call('/api/config')).body.prescriptionPhotos, true);
+});
+
 test('pharmacy chat: message, call-me marks waiting items, limits', async () => {
   const r = await search({ items: [{ name: 'Chatcillin 5' }, { name: 'Pan 40' }], area: 'Boisar West' });
   assert.equal(r.status, 200, JSON.stringify(r.body));

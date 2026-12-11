@@ -108,7 +108,7 @@ DATABASE_URL=postgres://localhost/medfinder_test ADMIN_PASSWORD=test PORT=8000 n
 BASE=http://localhost:8000 ADMIN_PASSWORD=test npm test
 ```
 
-Not built yet: WhatsApp messages and prescription photos.
+Not built yet: WhatsApp messages.
 
 ## Host on GitHub Pages (demo only)
 
@@ -124,8 +124,11 @@ All paths are relative (`./assets/...`), so it works from a repo sub-path withou
 
 ## Photo editing and pharmacy messages
 
-- **Edit photo** (`assets/mf-edit.v1.js`): after scanning a strip or adding a prescription, the customer can rotate,
-  crop, and cover parts (names, phone numbers) before sending. Done on the phone; only the edited photo is uploaded.
+- **Prescription photos**: the customer picks the part with the medicines, then the editor opens on **Tick**: tapping a
+  medicine puts a green tick on it, dragging across a line highlights it. Only that part, with the ticks, is uploaded
+  (`crop` photo, kept 24 hours).
+- **Edit photo** (`assets/mf-edit.v2.js`): for strip and prescription photos: tick, rotate, crop, and cover parts
+  (names, phone numbers) before sending. Done on the phone; only the edited photo is uploaded.
 - **Messages** (`ask_messages`, migration 006): on each enquiry the pharmacy can send up to 10 short messages
   (300 characters) and an "Ask them to call" message with the shop's number, which also marks unanswered items as
   "call us". The customer sees them on the results page, phone numbers are tappable, and the alert script
