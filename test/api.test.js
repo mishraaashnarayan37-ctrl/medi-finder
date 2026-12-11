@@ -118,7 +118,7 @@ test('ask more pharmacies (wider), then outcome', async () => {
   assert.equal((await call(`/api/requests/${ctx.token}/wider`, { method: 'POST', json: {} })).body.error, 'already_wide');
   const v = (await call(`/api/requests/${ctx.token}`)).body;
   assert.ok(v.wide);
-  assert.ok(v.pharmacies.length > before && v.pharmacies.length <= before + 3);
+  assert.ok(v.pharmacies.length > before && v.pharmacies.length <= before + 5);
   assert.equal((await call(`/api/requests/${ctx.token}/outcome`, { method: 'POST', json: { outcome: 'found' } })).status, 200);
   assert.equal((await call(`/api/requests/${ctx.token}/outcome`, { method: 'POST', json: { outcome: 'found' } })).body.error, 'already_recorded');
 });
@@ -224,4 +224,19 @@ test('dashboard sign-in locks after 5 tries in 15 minutes', async () => {
   for (let i = 0; i < 6; i++) last = await call('/api/admin/login', { method: 'POST', json: { password: 'guess' + i }, ip: '10.8.8.8' });
   assert.equal(last.status, 429);
   cookie = '';
+});
+
+test('few pharmacies close by: tops up to 5 from further out', async () => {
+  // Just north of Palghar: only 2 sample pharmacies within 3 km, more 9–10 km away
+  const r = await search({ items: [{ name: 'Montair LC' }], near: { lat: 19.715, lng: 72.765 } }, null, '10.6.6.6');
+  const v = (await call(`/api/requests/${r.body.token}`)).body;
+  assert.equal(v.pharmacies.length, 5);
+  assert.ok(v.pharmacies.some((p) => p.distanceKm > 3));
+  assert.ok(v.pharmacies.every((p) => p.distanceKm <= 10));
+});
+
+test('nearby list is capped at 20 and sorted by distance', async () => {
+  const list = (await call('/api/pharmacies?lat=19.8&lng=72.744')).body;
+  assert.ok(list.length <= 20);
+  for (let i = 1; i < list.length; i++) assert.ok(list[i].distanceKm >= list[i - 1].distanceKm);
 });

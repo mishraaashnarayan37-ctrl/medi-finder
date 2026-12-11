@@ -16,10 +16,14 @@ const STOCK_FRESH_HOURS = 24;
 const MAX_ITEMS = 5;
 const MAX_PHOTO_BYTES = 3 * 1024 * 1024;
 const FIRST_RADIUS_KM = 3;
-const FIRST_LIMIT = 5;
+const FIRST_LIMIT = 5; // pharmacies asked first
+const MIN_FIRST = 3; // if fewer than this are within 3 km, top up to 5 from further out
 const WIDE_RADIUS_KM = 10;
-const WIDE_LIMIT = 3;
+const WIDE_LIMIT = 5; // pharmacies added by "ask more" (by the customer, or automatically)
+const AUTO_WIDEN_GRACE_MIN = 30; // only auto-widen while the reply window ended less than this long ago
 const NEARBY_RADIUS_KM = 10;
+const NEARBY_LIMIT = 20;
+const POSITIVE = ['available', 'arrange', 'call'];
 const FORMS = new Set(['tablet', 'syrup', 'injection', 'other']);
 
 const sha256 = (s) => createHash('sha256').update(String(s)).digest();
@@ -114,7 +118,57 @@ async function sendAsks(client, req, items, { lat, lng, radiusKm, limit, exclude
       }
     }
   }
+  return picks;
+}
+
+/** Where a request's distances are measured from: the customer's location, or their area's centre. */
+async function originOf(client, r) {
+  if (r.near_lat != null) return { lat: r.near_lat, lng: r.near_lng };
+  return (await client.query('SELECT lat, lng FROM areas WHERE id = $1', [r.area_id])).rows[0];
+}
+
+/**
+ * Ask up to WIDE_LIMIT more pharmacies within WIDE_RADIUS_KM. The caller must already have
+ * claimed the request (set widened = true). Restarts the reply window only if someone new was asked.
+ */
+async function widenAsks(c, r) {
+  const { rows: asked } = await c.query('SELECT pharmacy_id FROM asks WHERE request_id = $1', [r.id]);
+  const { rows: items } = await c.query(
+    `SELECT name, coalesce(strength, '') AS strength FROM request_items WHERE request_id = $1 ORDER BY position`,
+    [r.id],
+  );
+  const origin = await originOf(c, r);
+  const picks = await sendAsks(c, r, items, {
+    lat: origin.lat, lng: origin.lng, radiusKm: WIDE_RADIUS_KM, limit: WIDE_LIMIT,
+    exclude: asked.map((a) => a.pharmacy_id),
+  });
+  if (picks.length) {
+    await c.query('UPDATE requests SET expires_at = now() + make_interval(mins => $2) WHERE id = $1', [r.id, REPLY_WINDOW_MIN]);
+  }
   return picks.length;
+}
+
+/**
+ * When the reply window has just ended and nobody has said yes, ask more pharmacies further out,
+ * once. Runs when the customer's open results page checks for updates, so no scheduler is needed.
+ */
+async function autoWiden(r) {
+  const ended = new Date(r.expires_at).getTime();
+  const now = Date.now();
+  if (r.widened || r.arrange_asked || r.outcome || now < ended || now - ended > AUTO_WIDEN_GRACE_MIN * 60_000) return false;
+  return tx(async (c) => {
+    const { rows: [claimed] } = await c.query(
+      `UPDATE requests SET widened = true
+        WHERE id = $1 AND NOT widened AND NOT arrange_asked AND outcome IS NULL
+          AND NOT EXISTS (SELECT 1 FROM asks k JOIN answers an ON an.ask_id = k.id
+                           WHERE k.request_id = $1 AND an.status = ANY($2::answer_status[]))
+        RETURNING id, area_id, near_lat, near_lng, tonight, no_name`,
+      [r.id, POSITIVE],
+    );
+    if (!claimed) return false;
+    await widenAsks(c, claimed);
+    return true;
+  });
 }
 
 async function cleanup() {
@@ -158,8 +212,9 @@ async function nearbyPharmacies(url) {
             round(km_between($1, $2, p.lat, p.lng)::numeric, 1)::float AS dist
        FROM pharmacies p JOIN areas a ON a.id = p.area_id
       WHERE p.status = 'active' AND km_between($1, $2, p.lat, p.lng) <= $3
-      ORDER BY dist`,
-    [point.lat, point.lng, NEARBY_RADIUS_KM],
+      ORDER BY dist
+      LIMIT $4`,
+    [point.lat, point.lng, NEARBY_RADIUS_KM, NEARBY_LIMIT],
   );
   return rows.map((r) => ({
     name: r.name, address: r.address, area: r.area, phone: r.phone, hours: r.hours,
@@ -254,7 +309,14 @@ async function createRequest(request) {
       );
     }
     const origin = near ?? area;
-    await sendAsks(c, req, items, { lat: origin.lat, lng: origin.lng, radiusKm: FIRST_RADIUS_KM, limit: FIRST_LIMIT });
+    const first = await sendAsks(c, req, items, { lat: origin.lat, lng: origin.lng, radiusKm: FIRST_RADIUS_KM, limit: FIRST_LIMIT });
+    // Few pharmacies close by: top up to FIRST_LIMIT from further out straight away
+    if (first.length < MIN_FIRST) {
+      await sendAsks(c, req, items, {
+        lat: origin.lat, lng: origin.lng, radiusKm: WIDE_RADIUS_KM, limit: FIRST_LIMIT - first.length,
+        exclude: first.map((p) => p.id),
+      });
+    }
   });
   return { token };
 }
@@ -290,7 +352,8 @@ async function photoFlags(requestId) {
 }
 
 async function getRequest(token) {
-  const r = await findRequest(token);
+  let r = await findRequest(token);
+  if (await autoWiden(r)) r = await findRequest(token);
   const [items, photos, { rows: phs }] = await Promise.all([
     itemsOf(r.id),
     photoFlags(r.id),
@@ -361,25 +424,10 @@ async function requestAction(token, action, request) {
       return { ok: true };
     }
 
-    // wider
-    const { rowCount } = await c.query(
-      `UPDATE requests SET widened = true, expires_at = now() + make_interval(mins => $2)
-        WHERE id = $1 AND NOT widened`,
-      [r.id, REPLY_WINDOW_MIN],
-    );
+    // wider (the customer tapped "ask more pharmacies")
+    const { rowCount } = await c.query('UPDATE requests SET widened = true WHERE id = $1 AND NOT widened', [r.id]);
     if (!rowCount) throw new ApiError(409, 'already_wide');
-    const { rows: asked } = await c.query('SELECT pharmacy_id FROM asks WHERE request_id = $1', [r.id]);
-    const { rows: items } = await c.query(
-      `SELECT name, coalesce(strength, '') AS strength FROM request_items WHERE request_id = $1 ORDER BY position`,
-      [r.id],
-    );
-    const origin = r.near_lat != null
-      ? { lat: r.near_lat, lng: r.near_lng }
-      : (await c.query('SELECT lat, lng FROM areas WHERE id = $1', [r.area_id])).rows[0];
-    await sendAsks(c, r, items, {
-      lat: origin.lat, lng: origin.lng, radiusKm: WIDE_RADIUS_KM, limit: WIDE_LIMIT,
-      exclude: asked.map((a) => a.pharmacy_id),
-    });
+    await widenAsks(c, r);
     return { ok: true };
   });
 }

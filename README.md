@@ -5,7 +5,12 @@ A clickable mobile prototype of **MedFinder**, a medicine-availability finder fo
 - Search for a medicine, or scan its strip (on-device OCR with Tesseract)
 - See sample pharmacies reply **available / not available / can get it**, then call
 - Pharmacy side with one-tap replies
-- Nearby pharmacies list, search history and medicine reminders
+- Nearby pharmacies list (the 20 closest within 10 km), search history and medicine reminders
+
+How a search picks pharmacies: the app uses the customer's phone location (they can choose an area
+instead). It asks the 5 nearest active pharmacies within 3 km; if fewer than 3 are that close, it tops
+up to 5 from within 10 km. If nobody says yes before the reply time ends, it asks up to 5 more within
+10 km, once, while the customer's results page is open. The customer can also tap "ask more".
 - English and Hindi, light and dark theme
 
 On GitHub Pages it runs on built-in sample (mock) data. Anywhere else it uses the real API in `api/`, backed by a Neon Postgres database (see **Backend** below).
